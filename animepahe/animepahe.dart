@@ -1,4 +1,3 @@
-
 import 'package:mangayomi/bridge_lib.dart';
 import 'dart:convert';
 
@@ -59,6 +58,7 @@ class AnimePaheSource extends MProvider {
       if (res.statusCode == 200 && isJson(res.body)) {
         body = res.body;
       } else {
+        
         body = await evaluateJavascriptViaWebview(url, headers, [], time: 15);
       }
 
@@ -91,7 +91,6 @@ class AnimePaheSource extends MProvider {
   @override
   Future<MPages> search(String query, int page, FilterList filterList) async {
     try {
-      
       final url = 'https://animepahe.com/api?m=search&q=' + encodeQuery(query) + '&page=' + page.toString();
       String body = '';
 
@@ -99,6 +98,7 @@ class AnimePaheSource extends MProvider {
       if (res.statusCode == 200 && isJson(res.body)) {
         body = res.body;
       } else {
+        
         body = await evaluateJavascriptViaWebview(url, headers, [], time: 15);
       }
 
@@ -136,6 +136,7 @@ class AnimePaheSource extends MProvider {
       if (res.statusCode == 200 && !res.body.trim().startsWith('<!DOCTYPE')) {
         html = res.body;
       } else {
+        
         html = await evaluateJavascriptViaWebview(url, headers, [], time: 15);
       }
 
@@ -169,7 +170,6 @@ class AnimePaheSource extends MProvider {
         if (t.isNotEmpty) genres.add(t);
       }
 
-      
       Status status = Status.unknown;
       final statusEl = doc.selectFirst('div.anime-status');
       if (statusEl != null) {
@@ -235,6 +235,7 @@ class AnimePaheSource extends MProvider {
       if (res.statusCode == 200 && !res.body.trim().startsWith('<!DOCTYPE')) {
         html = res.body;
       } else {
+      
         html = await evaluateJavascriptViaWebview(url, headers, [], time: 15);
       }
 
@@ -244,7 +245,6 @@ class AnimePaheSource extends MProvider {
       final seen = <String>[];
 
       String remaining = html;
-      
       final srcPattern = r'''data-src\s*=\s*"([^"]*kwik[^"]*)"''';
 
       while (remaining.isNotEmpty) {
@@ -262,7 +262,6 @@ class AnimePaheSource extends MProvider {
         if (tagEnd < 0) break;
 
         final fullTag = remaining.substring(tagBegin, tagEnd + 1);
-        
         final cleanSrc = regExp(src, r'kwik\.(si|yt|cx)', 'kwik.cx', 0, 0);
 
         if (!seen.contains(cleanSrc)) {
@@ -299,7 +298,6 @@ class AnimePaheSource extends MProvider {
           final unpacked = unpackJsAndCombine(kwikRes.body);
           if (unpacked.isEmpty) continue;
 
-          
           String hlsUrl = regExp(
             unpacked,
             r'''source\s*=\s*["']([^"']+\.m3u8[^"']*)["']''',
