@@ -1,0 +1,19 @@
+
+{
+  "sources": [
+    {
+      "name": "AnimePahe",
+      "lang": "en",
+      "baseUrl": "https://animepahe.com",
+      "apiUrl": "",
+      "iconUrl": "https://animepahe.com/favicon.ico",
+      "typeSource": "single",
+      "itemType": 1,
+      "isNsfw": false,
+      "version": "1.0.0",
+      "managerId": "mangayomi",
+      "sourceCodeUrl": "https://raw.githubusercontent.com/sednafr35/myrepos/main/animepahe/animepahe.dart",
+      "notes": "AnimePahe for Kura"
+    }
+  ]
+}
