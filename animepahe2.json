@@ -4,18 +4,18 @@
       "id": 40001,
       "name": "AnimePahe",
       "lang": "en",
-      "baseUrl": "https://animepahe.com",
+      "baseUrl": "https://animepahe.pw",
       "apiUrl": "",
-      "iconUrl": "https://animepahe.com/favicon.ico",
+      "iconUrl": "https://animepahe.pw/favicon.ico",
       "typeSource": "single",
       "itemType": 1,
       "isNsfw": false,
       "hasCloudflare": true,
-      "version": "1.0.4",
+      "version": "1.0.5",
       "sourceCodeLanguage": 0,
       "sourceCodeUrl": "https://raw.githubusercontent.com/sednafr35/myrepos/main/animepahe/animepahe.dart",
       "classExtension": "AnimePaheSource",
-      "notes": "AnimePahe for Kura."
+      "notes": "AnimePahe extension for apps."
     }
   ]
 }
