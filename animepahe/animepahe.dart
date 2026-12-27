@@ -145,7 +145,7 @@ class AnimePaheSource extends MProvider {
     return servers;
   }
 
-  // ============ DEAN EDWARDS P.A.C.K.E.R UNPACKER (v4 - basit tarayıcı) ============
+  // ============ DEAN EDWARDS P.A.C.K.E.R UNPACKER (v4) ============
   String _e(int n, int a) {
     if (n < a) {
       final r = n % a;
@@ -391,8 +391,6 @@ class AnimePaheSource extends MProvider {
       if (servers.isEmpty) return [];
 
       final videos = <MVideo>[];
-      // referer = TAM kwik sayfa URL'si (server['url'])
-      final kwikPage = url;
 
       for (final server in servers) {
         try {
@@ -412,7 +410,6 @@ class AnimePaheSource extends MProvider {
           String hlsUrl = m?.group(0) ?? '';
 
           if (!hlsUrl.startsWith('http') || !hlsUrl.contains('.m3u8') || hlsUrl.length > 600) {
-            print('DEBUG getVideoList invalid hlsUrl for ${server['url']} (len=${hlsUrl.length})');
             continue;
           }
 
@@ -421,19 +418,43 @@ class AnimePaheSource extends MProvider {
               .replaceAll('/stream/', '/hls/')
               .replaceAll('uwu.m3u8', 'owo.m3u8');
 
-          // ====== m3u8 DOĞRULAMA TESTİ ======
-          // mpv'nin neden açamadığını anlamak için client.get ile kontrol et
+          // === DOĞRU REFERER: kwik.cx (uwucdn.top bunu bekler) ===
+          final videoHeaders = {'Referer': 'https://kwik.cx/'};
+
+          // 1) Hızlı doğrulama: client.get ile m3u8
+          bool playable = false;
           try {
-            final testRes = await client.get(
-              Uri.parse(hlsUrl),
-              headers: {'Referer': kwikPage},
-            );
-            print('DEBUG m3u8 test [${server['resolution']}p] status=${testRes.statusCode} len=${(testRes.body ?? '').length}');
-            if (testRes.statusCode == 200) {
-              print('DEBUG m3u8 test BODY preview: ${(testRes.body ?? '').substring(0, ((testRes.body ?? '').length > 200) ? 200 : (testRes.body ?? '').length)}');
+            final testRes = await client.get(Uri.parse(hlsUrl), headers: videoHeaders);
+            final tb = (testRes.body ?? '').toString();
+            if (testRes.statusCode == 200 && (tb.contains('#EXTM3U') || tb.contains('#EXT-X-'))) {
+              playable = true;
+              print('DEBUG m3u8 direct OK [${server['resolution']}p]');
+            } else {
+              print('DEBUG m3u8 direct status=${testRes.statusCode} [${server['resolution']}p]');
             }
           } catch (e) {
-            print('DEBUG m3u8 test error: $e');
+            print('DEBUG m3u8 direct error: $e');
+          }
+
+          // 2) 403 ise -> WebView ile m3u8 host'unun challenge'ını çöz (çerez shared jar'a dolar)
+          if (!playable) {
+            try {
+              final wv = await evaluateJavascriptViaWebview(hlsUrl, videoHeaders, [], time: 30);
+              final wvs = (wv ?? '').toString();
+              if (wvs.contains('#EXTM3U') || wvs.contains('#EXT-X-')) {
+                playable = true;
+                print('DEBUG m3u8 via webview OK [${server['resolution']}p] len=${wvs.length}');
+              } else {
+                print('DEBUG m3u8 via webview NO m3u8 [${server['resolution']}p] len=${wvs.length}');
+              }
+            } catch (e) {
+              print('DEBUG m3u8 webview error: $e');
+            }
+          }
+
+          if (!playable) {
+            print('DEBUG getVideoList SKIP not playable: ${server['url']}');
+            continue;
           }
 
           String quality = '';
@@ -443,10 +464,7 @@ class AnimePaheSource extends MProvider {
           if (fansub.isNotEmpty && fansub != 'RAW') quality += ' [$fansub]';
           if (quality.isEmpty) quality = 'Server';
 
-          videos.add(MVideo(
-            hlsUrl, quality, hlsUrl,
-            headers: {'Referer': kwikPage},   // Origin kaldırıldı, referer tam sayfa
-          ));
+          videos.add(MVideo(hlsUrl, quality, hlsUrl, headers: videoHeaders));
           print('DEBUG getVideoList added: $quality -> $hlsUrl');
         } catch (e) {
           print('DEBUG getVideoList error for ${server['url']}: $e');
