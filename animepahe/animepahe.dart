@@ -25,12 +25,8 @@ class AnimePaheSource extends MProvider {
   bool _isCloudflareBlocked(dynamic res) {
     final resHeaders = (res.headers as Map?) ?? {};
     final cfMitigated = (resHeaders['cf-mitigated'] ?? resHeaders['Cf-Mitigated'] ?? '')
-        .toString()
-        .trim()
-        .toLowerCase();
-
+        .toString().trim().toLowerCase();
     if (cfMitigated == 'challenge') return true;
-
     if (res.statusCode == 403 || res.statusCode == 503) {
       final body = (res.body ?? '').toString().toLowerCase();
       return body.contains('cf-chl-bypass') ||
@@ -38,7 +34,6 @@ class AnimePaheSource extends MProvider {
              body.contains('ddos protection by cloudflare') ||
              body.contains('turnstile');
     }
-
     return false;
   }
 
@@ -52,13 +47,10 @@ class AnimePaheSource extends MProvider {
   String _extractJson(String? body) {
     if (body == null) return '';
     if (_isJson(body)) return body.trim();
-
     final pre = RegExp(r'<pre[^>]*>([\s\S]*?)</pre>', caseSensitive: false).firstMatch(body);
     if (pre != null && _isJson(pre.group(1))) return pre.group(1)!.trim();
-
     final j = RegExp(r'\{[\s\S]*"data"[\s\S]*\}').firstMatch(body);
     if (j != null) return j.group(0)!.trim();
-
     return body;
   }
 
@@ -70,55 +62,32 @@ class AnimePaheSource extends MProvider {
     return 'https://animepahe.pw/$url';
   }
 
-  
   String _safeText(dynamic element) {
     if (element == null) return '';
-    try {
-      return (element.text ?? '').toString().trim();
-    } catch (e) {
-      return '';
-    }
+    try { return (element.text ?? '').toString().trim(); } catch (e) { return ''; }
   }
 
-  
   String _safeAttr(dynamic element, String attr) {
     if (element == null) return '';
-    try {
-      return (element.attr(attr) ?? '').toString().trim();
-    } catch (e) {
-      return '';
-    }
+    try { return (element.attr(attr) ?? '').toString().trim(); } catch (e) { return ''; }
   }
 
   Future<String> _fetchWithBypass(String url, {bool expectJson = true}) async {
     const maxAttempts = 3;
     String lastBody = '';
-
     for (int attempt = 0; attempt < maxAttempts; attempt++) {
       try {
         final res = await client.get(Uri.parse(url), headers: headers);
         final body = (res.body ?? '').toString();
-        
-        if (res.statusCode == 200 && (!expectJson || _isJson(body))) {
-          return body;
-        }
+        if (res.statusCode == 200 && (!expectJson || _isJson(body))) return body;
         lastBody = body;
-
         if (!_isCloudflareBlocked(res)) return body;
 
-        await evaluateJavascriptViaWebview(
-          'https://animepahe.pw/',
-          headers,
-          [],
-          time: 30,
-        );
+        await evaluateJavascriptViaWebview('https://animepahe.pw/', headers, [], time: 30);
 
         final res2 = await client.get(Uri.parse(url), headers: headers);
         final body2 = (res2.body ?? '').toString();
-        
-        if (res2.statusCode == 200 && (!expectJson || _isJson(body2))) {
-          return body2;
-        }
+        if (res2.statusCode == 200 && (!expectJson || _isJson(body2))) return body2;
         lastBody = body2;
 
         final wv = await evaluateJavascriptViaWebview(url, headers, [], time: 30);
@@ -129,7 +98,6 @@ class AnimePaheSource extends MProvider {
         print('DEBUG _fetchWithBypass error (attempt $attempt): $e');
       }
     }
-
     return lastBody;
   }
 
@@ -141,13 +109,10 @@ class AnimePaheSource extends MProvider {
     try {
       final url = 'https://animepahe.pw/api?m=airing&page=$page';
       final body = await _fetchWithBypass(url, expectJson: true);
-
       if (!_isJson(body)) return MPages([], false);
-
       final data = jsonDecode(body);
       final list = <MManga>[];
       final items = data['data'];
-
       if (items is List) {
         for (final item in items) {
           final session = item['anime_session']?.toString() ?? '';
@@ -171,13 +136,10 @@ class AnimePaheSource extends MProvider {
       final q = Uri.encodeQueryComponent(query);
       final url = 'https://animepahe.pw/api?m=search&q=$q&page=$page';
       final body = await _fetchWithBypass(url, expectJson: true);
-
       if (!_isJson(body)) return MPages([], false);
-
       final data = jsonDecode(body);
       final list = <MManga>[];
       final items = data['data'];
-
       if (items is List) {
         for (final item in items) {
           final session = item['session']?.toString() ?? '';
@@ -203,16 +165,12 @@ class AnimePaheSource extends MProvider {
       print('DEBUG getDetail url: $url');
 
       final html = await _fetchWithBypass(url, expectJson: false);
-      
-      
       if (html == null || html.isEmpty) {
         print('DEBUG getDetail: html empty or null');
         return MManga(name: 'Error', link: url);
       }
 
       final doc = parseHtml(html);
-      
-      
       if (doc == null) {
         print('DEBUG getDetail: parseHtml returned null');
         return MManga(name: 'Error', link: url);
@@ -225,15 +183,21 @@ class AnimePaheSource extends MProvider {
         if (text.isNotEmpty) name = text;
       }
 
+
       String imageUrl = '';
-      final imgEl = doc.selectFirst('img.img-responsive') ??
-          doc.selectFirst('div.anime-poster a img');
-      if (imgEl != null) {
-        final src = _safeAttr(imgEl, 'src');
-        final dataSrc = _safeAttr(imgEl, 'data-src');
-        imageUrl = _fixImageUrl(src.isNotEmpty ? src : dataSrc);
+      final ogImg = doc.selectFirst('meta[property="og:image"]');
+      if (ogImg != null) imageUrl = _safeAttr(ogImg, 'content');
+      if (imageUrl.isEmpty) {
+        final imgEl = doc.selectFirst('img.img-responsive') ??
+            doc.selectFirst('div.anime-poster a img') ??
+            doc.selectFirst('div.poster img') ??
+            doc.selectFirst('img[src*="animepahe"]');
+        if (imgEl != null) {
+          final src = _safeAttr(imgEl, 'src');
+          final dataSrc = _safeAttr(imgEl, 'data-src');
+          imageUrl = _fixImageUrl(src.isNotEmpty ? src : dataSrc);
+        }
       }
-      
       print('DEBUG getDetail name: $name');
       print('DEBUG getDetail imageUrl: $imageUrl');
 
@@ -245,65 +209,42 @@ class AnimePaheSource extends MProvider {
         if (t.isNotEmpty) genres.add(t);
       }
 
-      Status status = Status.unknown;
-      final low = html.toLowerCase();
-      if (low.contains('currently airing') ||
-          low.contains('airing') ||
-          low.contains('ongoing')) {
-        status = Status.ongoing;
-      } else if (low.contains('finished') || low.contains('completed')) {
-        status = Status.completed;
-      }
 
       final chapters = <MChapter>[];
 
       final uri = Uri.parse(url);
       final pathParts = uri.pathSegments;
       String animeSession = '';
-
       if (pathParts.length >= 2 && pathParts[0] == 'anime') {
         animeSession = pathParts[1];
       }
-
       if (animeSession.isEmpty) {
         final parts = url.split('/anime/');
         animeSession = parts.length > 1 ? parts[1].split('/').first : '';
       }
-
       print('DEBUG animeSession: $animeSession');
 
       if (animeSession.isNotEmpty) {
         int page = 1, lastPage = 1;
         do {
-          final epUrl =
-              'https://animepahe.pw/api?m=release&id=$animeSession&sort=episode_asc&page=$page';
+          final epUrl = 'https://animepahe.pw/api?m=release&id=$animeSession&sort=episode_asc&page=$page';
           print('DEBUG epUrl: $epUrl');
-
           final epBody = await _fetchWithBypass(epUrl, expectJson: true);
           print('DEBUG epBody length: ${epBody.length}');
           print('DEBUG epBody preview: ${epBody.substring(0, epBody.length > 300 ? 300 : epBody.length)}');
-
-          if (!_isJson(epBody)) {
-            print('DEBUG epBody is not JSON');
-            break;
-          }
-
+          if (!_isJson(epBody)) { print('DEBUG epBody is not JSON'); break; }
           final epData = jsonDecode(epBody);
           lastPage = epData['last_page'] ?? 1;
           final items = epData['data'];
-
           print('DEBUG epData lastPage: $lastPage, items count: ${items is List ? items.length : 0}');
-
           if (items is List) {
             for (final ep in items) {
               final session = ep['session']?.toString() ?? '';
               if (session.isEmpty) continue;
               final epNum = ep['episode']?.toString() ?? '';
-
               String upload = '';
               final dt = DateTime.tryParse(ep['created_at']?.toString() ?? '');
               if (dt != null) upload = dt.millisecondsSinceEpoch.toString();
-
               chapters.add(MChapter(
                 name: 'Episode $epNum',
                 url: 'https://animepahe.pw/play/$animeSession/$session',
@@ -325,13 +266,13 @@ class AnimePaheSource extends MProvider {
 
       print('DEBUG chapters count: ${chapters.length}');
 
+      
       return MManga(
         name: name,
         link: url,
         imageUrl: imageUrl,
         description: description,
         genre: genres,
-        status: status,
         chapters: chapters,
       );
     } catch (e) {
@@ -354,18 +295,14 @@ class AnimePaheSource extends MProvider {
       while (remaining.isNotEmpty) {
         final src = regExp(remaining, srcPattern, '', 1, 1);
         if (src.isEmpty) break;
-
         final tagStart = remaining.indexOf('data-src="$src"');
         if (tagStart < 0) break;
-
         var tagBegin = tagStart;
         while (tagBegin > 0 && remaining[tagBegin] != '<') tagBegin--;
         final tagEnd = remaining.indexOf('>', tagStart);
         if (tagEnd < 0) break;
-
         final fullTag = remaining.substring(tagBegin, tagEnd + 1);
         final cleanSrc = regExp(src, r'kwik\.(si|yt|cx|pm)', 'kwik.cx', 0, 0);
-
         if (!seen.contains(cleanSrc)) {
           seen.add(cleanSrc);
           servers.add({
@@ -387,47 +324,30 @@ class AnimePaheSource extends MProvider {
             Uri.parse(server['url']!),
             headers: {'Referer': 'https://animepahe.pw/'},
           );
-
           if (kwikRes.statusCode != 200) continue;
-
           final unpacked = unpackJsAndCombine((kwikRes.body ?? '').toString());
           if (unpacked.isEmpty) continue;
 
-          String hlsUrl = regExp(
-              unpacked, r'''source\s*=\s*["']([^"']+\.m3u8[^"']*)["']''', '', 1, 1);
+          String hlsUrl = regExp(unpacked, r'''source\s*=\s*["']([^"']+\.m3u8[^"']*)["']''', '', 1, 1);
           if (hlsUrl.isEmpty) {
-            hlsUrl = regExp(
-                unpacked, r'''(https?://[^\s'"<>]+\.m3u8[^\s'"<>]*)''', '', 1, 1);
+            hlsUrl = regExp(unpacked, r'''(https?://[^\s'"<>]+\.m3u8[^\s'"<>]*)''', '', 1, 1);
           }
           if (hlsUrl.isEmpty) continue;
-
           hlsUrl = hlsUrl
               .replaceAll(RegExp(r'\\+$'), '')
               .replaceAll('/stream/', '/hls/')
               .replaceAll('uwu.m3u8', 'owo.m3u8');
 
           String quality = '';
-          if ((server['resolution'] ?? '').isNotEmpty) {
-            quality += '${server['resolution']}p';
-          }
-          quality += (server['audio'] == 'eng' || server['audio'] == 'dub')
-              ? ' Dub'
-              : ' Sub';
-
+          if ((server['resolution'] ?? '').isNotEmpty) quality += '${server['resolution']}p';
+          quality += (server['audio'] == 'eng' || server['audio'] == 'dub') ? ' Dub' : ' Sub';
           final fansub = server['fansub'] ?? '';
-          if (fansub.isNotEmpty && fansub != 'RAW') {
-            quality += ' [$fansub]';
-          }
+          if (fansub.isNotEmpty && fansub != 'RAW') quality += ' [$fansub]';
           if (quality.isEmpty) quality = 'Server';
 
           videos.add(MVideo(
-            hlsUrl,
-            quality,
-            hlsUrl,
-            headers: {
-              'Referer': 'https://kwik.cx/',
-              'Origin': 'https://kwik.cx',
-            },
+            hlsUrl, quality, hlsUrl,
+            headers: {'Referer': 'https://kwik.cx/', 'Origin': 'https://kwik.cx'},
           ));
         } catch (e) {
           continue;
@@ -441,16 +361,12 @@ class AnimePaheSource extends MProvider {
 
   @override
   Future<List<String>> getPageList(String url) async => [];
-
   @override
   Future<String> getHtmlContent(String name, String url) async => '';
-
   @override
   Future<String> cleanHtmlContent(String html) async => html;
-
   @override
   List<dynamic> getFilterList() => [];
-
   @override
   List<dynamic> getSourcePreferences() => [];
 }
