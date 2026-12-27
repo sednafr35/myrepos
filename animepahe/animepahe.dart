@@ -62,26 +62,35 @@ class AnimePaheSource extends MProvider {
     return body;
   }
 
-  // ✅ DÜZELTİLDİ: i.animepahe.ru korunuyor
+  // ✅ DÜZELTİLDİ: karmaşık interpolation kaldırıldı, + ile birleştirildi
   String _fixImageUrl(String? url) {
     if (url == null || url.isEmpty) return '';
-    url = url
-        .replaceAll('i.animepahe.pw', 'i.animepahe.ru')
-        .replaceAll('i.animepahe.com', 'i.animepahe.ru');
-    if (url.startsWith('//')) url = 'https:$url';
-    if (!url.startsWith('http')) {
-      url = 'https://i.animepahe.ru${url.startsWith('/') ? '' : '/'}$url';
+    String u = url;
+    u = u.replaceAll('i.animepahe.pw', 'i.animepahe.ru');
+    u = u.replaceAll('i.animepahe.com', 'i.animepahe.ru');
+    if (u.startsWith('//')) u = 'https:' + u;
+    if (!u.startsWith('http')) {
+      final prefix = 'https://i.animepahe.ru';
+      if (u.startsWith('/')) {
+        u = prefix + u;
+      } else {
+        u = prefix + '/' + u;
+      }
     }
-    return url;
+    return u;
   }
 
-  // 🎯 Görseli /img proxy'sinden geçir (referer + UA otomatik eklenir)
+  // ✅ DÜZELTİLDİ: yan yana string literal + iç içe string + ${func()} kaldırıldı
   String _proxyImage(String? rawUrl) {
     final fixed = _fixImageUrl(rawUrl);
     if (fixed.isEmpty) return '';
     if (!_proxyAlive) return fixed;
-    return 'http://127.0.0.1:$_proxyPort/img?url=${Uri.encodeComponent(fixed)}'
-        '&referer=${Uri.encodeComponent('https://animepahe.pw/')}';
+    final ref = 'https://animepahe.pw/';
+    final encodedUrl = Uri.encodeComponent(fixed);
+    final encodedRef = Uri.encodeComponent(ref);
+    final portStr = _proxyPort.toString();
+    final base = 'http://127.0.0.1:' + portStr + '/video?videoUrl=';
+    return base + encodedUrl + '&referer=' + encodedRef;
   }
 
   String _safeText(dynamic element) {
@@ -123,13 +132,16 @@ class AnimePaheSource extends MProvider {
     return lastBody;
   }
 
+  // ✅ DÜZELTİLDİ: ping URL + ile birleştirildi
   Future<bool> _isProxyAlive() async {
     try {
+      final portStr = _proxyPort.toString();
+      final pingUrl = 'http://127.0.0.1:' + portStr + '/ping';
       final ping = await client.get(
-        Uri.parse('http://127.0.0.1:$_proxyPort/ping'),
+        Uri.parse(pingUrl),
       ).timeout(const Duration(seconds: 3));
       _proxyAlive = ping.statusCode == 200;
-      print('DEBUG proxy ping: ${ping.statusCode} alive=$_proxyAlive');
+      print('DEBUG proxy ping: ' + ping.statusCode.toString() + ' alive=' + _proxyAlive.toString());
     } catch (e) {
       _proxyAlive = false;
       print('DEBUG proxy ping FAILED: $e');
@@ -396,7 +408,6 @@ class AnimePaheSource extends MProvider {
             if (page > lastPage) keepGoing = false;
           }
         }
-        // ✅ 12.5 → 12.5 doğru sıralama
         chapters.sort((a, b) {
           final na = double.tryParse((a.name ?? '').replaceAll(RegExp(r'[^0-9.]'), '')) ?? 0;
           final nb = double.tryParse((b.name ?? '').replaceAll(RegExp(r'[^0-9.]'), '')) ?? 0;
@@ -427,7 +438,10 @@ class AnimePaheSource extends MProvider {
       int processed = 0;
 
       final proxyAlive = await _isProxyAlive();
-      print('DEBUG getVideoList proxyAlive=$proxyAlive');
+      print('DEBUG getVideoList proxyAlive=' + proxyAlive.toString());
+
+      final portStr = _proxyPort.toString();
+      final videoBase = 'http://127.0.0.1:' + portStr + '/video?videoUrl=';
 
       for (final server in servers) {
         try {
@@ -452,7 +466,7 @@ class AnimePaheSource extends MProvider {
               );
             }
             if (kwikRes.statusCode != 200) {
-              print('DEBUG kwik skip status=${kwikRes.statusCode}');
+              print('DEBUG kwik skip status=' + kwikRes.statusCode.toString());
               continue;
             }
             final kwikBody = (kwikRes.body ?? '').toString();
@@ -484,7 +498,8 @@ class AnimePaheSource extends MProvider {
 
           String playUrl = hlsUrl;
           if (proxyAlive) {
-            playUrl = 'http://127.0.0.1:$_proxyPort/video?videoUrl=${Uri.encodeComponent(hlsUrl)}';
+            final encodedHls = Uri.encodeComponent(hlsUrl);
+            playUrl = videoBase + encodedHls;
             print('DEBUG added: $quality via PROXY');
           } else {
             print('DEBUG added: $quality DIRECT (proxy dead)');
@@ -495,7 +510,7 @@ class AnimePaheSource extends MProvider {
           print('DEBUG getVideoList error for ${server['url']}: $e');
         }
       }
-      print('DEBUG final videos count: ${videos.length}');
+      print('DEBUG final videos count: ' + videos.length.toString());
       return videos;
     } catch (e) {
       print('DEBUG getVideoList error: $e');
