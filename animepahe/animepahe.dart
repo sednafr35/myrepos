@@ -155,14 +155,18 @@ class AnimePaheSource extends MProvider {
     return _e(n ~/ a, a) + (r > 35 ? String.fromCharCode(r + 29) : r.toRadixString(36));
   }
 
-  /// JS string literal'ini okur: \' kaçışlarını atlayarak kapanış tırnağını bulur.
-  /// Kaçışları çözmez, sadece string sınırlarını bulur.
+  (int, int)? _readInt(String code, int i) {
+    final m = RegExp(r'^\d+').matchAsPrefix(code, i);
+    if (m == null) return null;
+    return (int.parse(m.group(0)!), m.end);
+  }
+
   (String, int)? _readJsStringBounds(String code, int i) {
     if (i >= code.length || code[i] != "'") return null;
     int j = i + 1;
     while (j < code.length) {
       if (code[j] == r'\') {
-        j += 2; // kaçış sekansını atla (\' veya \\)
+        j += 2;
       } else if (code[j] == "'") {
         return (code.substring(i + 1, j), j + 1);
       } else {
@@ -175,33 +179,27 @@ class AnimePaheSource extends MProvider {
   String _decodeOne(String code, int start) {
     final rp = code.indexOf('return p}', start);
     if (rp < 0) return '';
-    
     int j = rp + 'return p}'.length;
     while (j < code.length && (code[j] == ' ' || code[j] == '\n' || code[j] == '\r' || code[j] == '\t')) j++;
     if (j >= code.length || code[j] != '(') return '';
     j++;
-
     final pr = _readJsStringBounds(code, j);
     if (pr == null) return '';
     String p = pr.$1;
     j = pr.$2;
-
     while (j < code.length && code[j] != ',') j++;
     j++;
     final aEnd = code.indexOf(',', j);
     if (aEnd < 0) return '';
     final a = int.tryParse(code.substring(j, aEnd).trim()) ?? 0;
     j = aEnd + 1;
-
     final cEnd = code.indexOf(',', j);
     if (cEnd < 0) return '';
     final c = int.tryParse(code.substring(j, cEnd).trim()) ?? 0;
     j = cEnd + 1;
-
     final dr = _readJsStringBounds(code, j);
     if (dr == null) return '';
     final k = dr.$1.split('|');
-
     if (a == 0) return '';
     for (int i = c - 1; i >= 0; i--) {
       if (i >= k.length) continue;
@@ -393,6 +391,9 @@ class AnimePaheSource extends MProvider {
       if (servers.isEmpty) return [];
 
       final videos = <MVideo>[];
+      // referer = TAM kwik sayfa URL'si (server['url'])
+      final kwikPage = url;
+
       for (final server in servers) {
         try {
           final kwikRes = await client.get(
@@ -407,9 +408,6 @@ class AnimePaheSource extends MProvider {
             search = _unpackAll(kwikBody);
           }
 
-          print('DEBUG search has .m3u8? ${search.contains(".m3u8")}');
-          print('DEBUG search preview: ${search.substring(0, search.length > 400 ? 400 : search.length)}');
-
           final m = RegExp(r'''https?://[^\s'"<>]+\.m3u8[^\s'"<>]*''').firstMatch(search);
           String hlsUrl = m?.group(0) ?? '';
 
@@ -423,6 +421,21 @@ class AnimePaheSource extends MProvider {
               .replaceAll('/stream/', '/hls/')
               .replaceAll('uwu.m3u8', 'owo.m3u8');
 
+          // ====== m3u8 DOĞRULAMA TESTİ ======
+          // mpv'nin neden açamadığını anlamak için client.get ile kontrol et
+          try {
+            final testRes = await client.get(
+              Uri.parse(hlsUrl),
+              headers: {'Referer': kwikPage},
+            );
+            print('DEBUG m3u8 test [${server['resolution']}p] status=${testRes.statusCode} len=${(testRes.body ?? '').length}');
+            if (testRes.statusCode == 200) {
+              print('DEBUG m3u8 test BODY preview: ${(testRes.body ?? '').substring(0, ((testRes.body ?? '').length > 200) ? 200 : (testRes.body ?? '').length)}');
+            }
+          } catch (e) {
+            print('DEBUG m3u8 test error: $e');
+          }
+
           String quality = '';
           if ((server['resolution'] ?? '').isNotEmpty) quality += '${server['resolution']}p';
           quality += (server['audio'] == 'eng' || server['audio'] == 'dub') ? ' Dub' : ' Sub';
@@ -432,7 +445,7 @@ class AnimePaheSource extends MProvider {
 
           videos.add(MVideo(
             hlsUrl, quality, hlsUrl,
-            headers: {'Referer': 'https://kwik.cx/', 'Origin': 'https://kwik.cx'},
+            headers: {'Referer': kwikPage},   // Origin kaldırıldı, referer tam sayfa
           ));
           print('DEBUG getVideoList added: $quality -> $hlsUrl');
         } catch (e) {
