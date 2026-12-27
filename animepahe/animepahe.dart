@@ -58,16 +58,31 @@ class AnimePaheSource extends MProvider {
   String _fixImageUrl(String? url) {
     if (url == null || url.isEmpty) return '';
 
+    print('DEBUG _fixImageUrl input: $url');
+
     
     url = url
         .replaceAll('i.animepahe.pw', 'animepahe.pw')
         .replaceAll('i.animepahe.com', 'animepahe.pw')
         .replaceAll('i.animepahe.ru', 'animepahe.pw');
 
-    if (url.startsWith('http')) return url;
-    if (url.startsWith('//')) return 'https:$url';
-    if (url.startsWith('/')) return 'https://animepahe.pw$url';
-    return 'https://animepahe.pw/$url';
+    if (url.startsWith('http')) {
+      print('DEBUG _fixImageUrl output (http): $url');
+      return url;
+    }
+    if (url.startsWith('//')) {
+      url = 'https:$url';
+      print('DEBUG _fixImageUrl output (//): $url');
+      return url;
+    }
+    if (url.startsWith('/')) {
+      url = 'https://animepahe.pw$url';
+      print('DEBUG _fixImageUrl output (/): $url');
+      return url;
+    }
+    url = 'https://animepahe.pw/$url';
+    print('DEBUG _fixImageUrl output (default): $url');
+    return url;
   }
 
   String _safeText(dynamic element) {
@@ -109,7 +124,6 @@ class AnimePaheSource extends MProvider {
     return lastBody;
   }
 
-  
   List<Map<String, String>> _extractKwikServers(String html) {
     final servers = <Map<String, String>>[];
     final seen = <String>[];
@@ -147,6 +161,7 @@ class AnimePaheSource extends MProvider {
         }
       }
     }
+    print('DEBUG _extractKwikServers found: ${servers.length} servers');
     return servers;
   }
 
@@ -195,7 +210,6 @@ class AnimePaheSource extends MProvider {
           if (session.isEmpty) continue;
           final title = item['title']?.toString() ?? '';
           final year = item['year']?.toString() ?? '?';
-          // DEBUG: search poster raw URL'yi logla
           print('DEBUG search poster raw: ${item['poster']}');
           list.add(MManga(
             name: '$title ($year)',
@@ -233,8 +247,16 @@ class AnimePaheSource extends MProvider {
       }
 
       String imageUrl = '';
+      
+      
       final ogImg = doc.selectFirst('meta[property="og:image"]');
-      if (ogImg != null) imageUrl = _safeAttr(ogImg, 'content');
+      if (ogImg != null) {
+        final ogContent = _safeAttr(ogImg, 'content');
+        print('DEBUG getDetail og:image raw: $ogContent');
+        imageUrl = _fixImageUrl(ogContent);
+      }
+      
+      
       if (imageUrl.isEmpty) {
         final imgEl = doc.selectFirst('img.img-responsive') ??
             doc.selectFirst('div.anime-poster a img') ??
@@ -243,9 +265,11 @@ class AnimePaheSource extends MProvider {
         if (imgEl != null) {
           final src = _safeAttr(imgEl, 'src');
           final dataSrc = _safeAttr(imgEl, 'data-src');
+          print('DEBUG getDetail img src: $src, data-src: $dataSrc');
           imageUrl = _fixImageUrl(src.isNotEmpty ? src : dataSrc);
         }
       }
+      
       print('DEBUG getDetail name: $name');
       print('DEBUG getDetail imageUrl: $imageUrl');
 
@@ -255,8 +279,6 @@ class AnimePaheSource extends MProvider {
         final t = _safeText(a);
         if (t.isNotEmpty) genres.add(t);
       }
-
-      
 
       final chapters = <MChapter>[];
       final uri = Uri.parse(url);
@@ -275,7 +297,6 @@ class AnimePaheSource extends MProvider {
         int page = 1;
         int lastPage = 1;
         bool keepGoing = true;
-        
         while (keepGoing && page <= 20) {
           final epUrl = 'https://animepahe.pw/api?m=release&id=$animeSession&sort=episode_asc&page=$page';
           print('DEBUG epUrl: $epUrl');
@@ -334,30 +355,45 @@ class AnimePaheSource extends MProvider {
     }
   }
 
+  
   @override
   Future<List<MVideo>> getVideoList(String url) async {
     try {
+      print('DEBUG getVideoList url: $url');
       final html = await _fetchWithBypass(url, expectJson: false);
-      if (html == null || html.isEmpty) return [];
+      if (html == null || html.isEmpty) {
+        print('DEBUG getVideoList: html empty or null');
+        return [];
+      }
+      print('DEBUG getVideoList html length: ${html.length}');
+      print('DEBUG getVideoList html preview: ${html.substring(0, html.length > 500 ? 500 : html.length)}');
 
       final servers = _extractKwikServers(html);
-      if (servers.isEmpty) return [];
+      if (servers.isEmpty) {
+        print('DEBUG getVideoList: no kwik servers found');
+        return [];
+      }
+
+      print('DEBUG getVideoList servers: $servers');
 
       final videos = <MVideo>[];
-      
       for (final server in servers) {
         try {
+          print('DEBUG getVideoList fetching kwik: ${server['url']}');
           final kwikRes = await client.get(
             Uri.parse(server['url']!),
             headers: {'Referer': 'https://animepahe.pw/'},
           );
+          print('DEBUG getVideoList kwik status: ${kwikRes.statusCode}');
           if (kwikRes.statusCode == 200) {
             final unpacked = unpackJsAndCombine((kwikRes.body ?? '').toString());
+            print('DEBUG getVideoList unpacked length: ${unpacked.length}');
             if (unpacked.isNotEmpty) {
               String hlsUrl = regExp(unpacked, r'''source\s*=\s*["']([^"']+\.m3u8[^"']*)["']''', '', 1, 1);
               if (hlsUrl.isEmpty) {
                 hlsUrl = regExp(unpacked, r'''(https?://[^\s'"<>]+\.m3u8[^\s'"<>]*)''', '', 1, 1);
               }
+              print('DEBUG getVideoList hlsUrl: $hlsUrl');
               if (hlsUrl.isNotEmpty) {
                 hlsUrl = hlsUrl
                     .replaceAll(RegExp(r'\\+$'), '')
@@ -377,9 +413,10 @@ class AnimePaheSource extends MProvider {
             }
           }
         } catch (e) {
-          
+          print('DEBUG getVideoList error for server ${server['url']}: $e');
         }
       }
+      print('DEBUG getVideoList final videos count: ${videos.length}');
       return videos;
     } catch (e) {
       print('DEBUG getVideoList error: $e');
