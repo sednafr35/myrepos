@@ -62,7 +62,6 @@ class AnimePaheSource extends MProvider {
     return body;
   }
 
-  // ✅ DÜZELTİLDİ: karmaşık interpolation kaldırıldı, + ile birleştirildi
   String _fixImageUrl(String? url) {
     if (url == null || url.isEmpty) return '';
     String u = url;
@@ -80,17 +79,11 @@ class AnimePaheSource extends MProvider {
     return u;
   }
 
-  // ✅ DÜZELTİLDİ: yan yana string literal + iç içe string + ${func()} kaldırıldı
+  // ✅ DÜZELTME: Posterler için proxy'yi devre dışı bırak.
+  // i.animepahe.ru Cloudflare koruması proxy'nin cookie'siz isteklerini 403 ile reddediyor.
+  // Flutter'ın kendi client'ı ile doğrudan çekmesini sağlayalım.
   String _proxyImage(String? rawUrl) {
-    final fixed = _fixImageUrl(rawUrl);
-    if (fixed.isEmpty) return '';
-    if (!_proxyAlive) return fixed;
-    final ref = 'https://animepahe.pw/';
-    final encodedUrl = Uri.encodeComponent(fixed);
-    final encodedRef = Uri.encodeComponent(ref);
-    final portStr = _proxyPort.toString();
-    final base = 'http://127.0.0.1:' + portStr + '/video?videoUrl=';
-    return base + encodedUrl + '&referer=' + encodedRef;
+    return _fixImageUrl(rawUrl);
   }
 
   String _safeText(dynamic element) {
@@ -132,7 +125,6 @@ class AnimePaheSource extends MProvider {
     return lastBody;
   }
 
-  // ✅ DÜZELTİLDİ: ping URL + ile birleştirildi
   Future<bool> _isProxyAlive() async {
     try {
       final portStr = _proxyPort.toString();
