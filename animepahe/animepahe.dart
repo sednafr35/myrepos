@@ -12,6 +12,8 @@ class AnimePaheSource extends MProvider {
   static const String _nativeUA =
       'Mozilla/5.0 (iPhone; CPU iPhone OS 18_7 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Mobile/15E148';
 
+  final Map<String, String> _manifestCache = {};
+
   @override
   bool get supportsLatest => true;
 
@@ -231,26 +233,6 @@ class AnimePaheSource extends MProvider {
     return out;
   }
 
-  /// Manuel ASCII→byte→base64 (D4rt'te utf8.encode ve base64Encode yok)
-  String _asciiToBase64(String input) {
-    const chars = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/';
-    final bytes = <int>[];
-    for (int i = 0; i < input.length; i++) {
-      bytes.add(input.codeUnitAt(i) & 0xFF);
-    }
-    var result = StringBuffer();
-    for (int i = 0; i < bytes.length; i += 3) {
-      final b1 = bytes[i];
-      final b2 = i + 1 < bytes.length ? bytes[i + 1] : 0;
-      final b3 = i + 2 < bytes.length ? bytes[i + 2] : 0;
-      result.write(chars[b1 >> 2]);
-      result.write(chars[((b1 & 3) << 4) | (b2 >> 4)]);
-      result.write(i + 1 < bytes.length ? chars[((b2 & 15) << 2) | (b3 >> 6)] : '=');
-      result.write(i + 2 < bytes.length ? chars[b3 & 63] : '=');
-    }
-    return result.toString();
-  }
-
   @override
   Future<MPages> getPopular(int page) async => getLatestUpdates(page);
 
@@ -414,27 +396,43 @@ class AnimePaheSource extends MProvider {
       if (servers.isEmpty) return [];
 
       final videos = <MVideo>[];
+      int processed = 0;
 
       for (final server in servers) {
         try {
-          final kwikRes = await client.get(
-            Uri.parse(server['url']!),
-            headers: {'Referer': 'https://animepahe.pw/'},
-          );
-          if (kwikRes.statusCode != 200) continue;
-          final kwikBody = (kwikRes.body ?? '').toString();
+          if (processed > 0) await Future.delayed(const Duration(milliseconds: 400));
+          processed++;
+          final kwikUrl = server['url']!;
 
-          String search = unpackJsAndCombine(kwikBody);
-          if (!search.contains('.m3u8')) search = _unpackAll(kwikBody);
+          String hlsUrl = _manifestCache[kwikUrl] ?? '';
+          bool fromCache = hlsUrl.isNotEmpty;
 
-          final m = RegExp(r'''https?://[^\s'"<>]+\.m3u8[^\s'"<>]*''').firstMatch(search);
-          String hlsUrl = m?.group(0) ?? '';
-          if (!hlsUrl.startsWith('http') || !hlsUrl.contains('.m3u8') || hlsUrl.length > 600) continue;
+          if (!fromCache) {
+            Response kwikRes = await client.get(Uri.parse(kwikUrl),
+                headers: {'Referer': 'https://animepahe.pw/', 'User-Agent': _nativeUA});
+            if (kwikRes.statusCode == 429) {
+              print('DEBUG 429 on $kwikUrl, waiting 1.5s and retrying');
+              await Future.delayed(const Duration(milliseconds: 1500));
+              kwikRes = await client.get(Uri.parse(kwikUrl),
+                  headers: {'Referer': 'https://animepahe.pw/', 'User-Agent': _nativeUA});
+            }
+            if (kwikRes.statusCode != 200) {
+              print('DEBUG kwik skip status=${kwikRes.statusCode} $kwikUrl');
+              continue;
+            }
+            final kwikBody = (kwikRes.body ?? '').toString();
 
-          hlsUrl = hlsUrl
-              .replaceAll(RegExp(r'\\+$'), '')
-              .replaceAll('/stream/', '/hls/')
-              .replaceAll('uwu.m3u8', 'owo.m3u8');
+            String search = unpackJsAndCombine(kwikBody);
+            if (!search.contains('.m3u8')) search = _unpackAll(kwikBody);
+            final m = RegExp(r'''https?://[^\s'"<>]+\.m3u8[^\s'"<>]*''').firstMatch(search);
+            hlsUrl = m?.group(0) ?? '';
+            if (!hlsUrl.startsWith('http') || !hlsUrl.contains('.m3u8') || hlsUrl.length > 600) continue;
+            hlsUrl = hlsUrl.replaceAll(RegExp(r'\\+$'), '')
+                .replaceAll('/stream/', '/hls/').replaceAll('uwu.m3u8', 'owo.m3u8');
+            _manifestCache[kwikUrl] = hlsUrl;
+          } else {
+            print('DEBUG using cached m3u8 for $kwikUrl');
+          }
 
           final videoHeaders = <String, String>{
             'User-Agent': _nativeUA,
@@ -442,33 +440,25 @@ class AnimePaheSource extends MProvider {
             'Accept': 'application/vnd.apple.mpegurl',
           };
 
-          bool playable = false;
-          String modifiedManifest = '';
+          // === TEK-DEĞİŞKEN TEST: manifest + ilk segment + set-cookie ===
           try {
-            final manifestRes = await client.get(Uri.parse(hlsUrl), headers: videoHeaders);
-            final manifest = (manifestRes.body ?? '').toString();
-            if (manifestRes.statusCode == 200 && manifest.contains('#EXTM3U')) {
-              playable = true;
-              print('DEBUG manifest OK [${server['resolution']}p]');
+            final manRes = await client.get(Uri.parse(hlsUrl), headers: videoHeaders);
+            final manBody = (manRes.body ?? '').toString();
+            print('DEBUG [MANIFEST] status=${manRes.statusCode} m3u8=${manBody.contains("#EXTM3U")}');
 
-              // .jpg → .m4s değiştir (logda .m4s 200 dönüyor)
-              modifiedManifest = manifest.replaceAll('.jpg', '.m4s');
-              print('DEBUG manifest modified: .jpg → .m4s');
-            } else {
-              print('DEBUG manifest FAIL status=${manifestRes.statusCode} [${server['resolution']}p]');
+            final sc = (manRes.headers['set-cookie'] ?? '').toString();
+            print('DEBUG [SET-COOKIE] ${sc.isEmpty ? "NONE" : sc.substring(0, sc.length > 80 ? 80 : sc.length)}');
+
+            if (manRes.statusCode == 200 && manBody.contains('#EXTM3U')) {
+              final segM = RegExp(r'(https?://[^\s]+/segment-1-v1-a1)\.\w+').firstMatch(manBody);
+              if (segM != null) {
+                final segRes = await client.get(Uri.parse(segM.group(0)!), headers: videoHeaders);
+                print('DEBUG [SEGMENT] url=${segM.group(0)} status=${segRes.statusCode} ct=${segRes.headers['content-type']}');
+              }
             }
           } catch (e) {
-            print('DEBUG manifest check error: $e');
+            print('DEBUG [TEST] error: $e');
           }
-
-          if (!playable) {
-            print('DEBUG getVideoList SKIP: ${server['url']}');
-            continue;
-          }
-
-          // Modified manifest'i data URI olarak mpv'ye ver
-          final manifestBase64 = _asciiToBase64(modifiedManifest);
-          final dataUri = 'data:application/vnd.apple.mpegurl;base64,$manifestBase64';
 
           String quality = '';
           if ((server['resolution'] ?? '').isNotEmpty) quality += '${server['resolution']}p';
@@ -477,13 +467,13 @@ class AnimePaheSource extends MProvider {
           if (fansub.isNotEmpty && fansub != 'RAW') quality += ' [$fansub]';
           if (quality.isEmpty) quality = 'Server';
 
-          videos.add(MVideo(dataUri, quality, dataUri, headers: videoHeaders));
-          print('DEBUG getVideoList added: $quality (data URI, len=${dataUri.length})');
+          videos.add(MVideo(hlsUrl, quality, hlsUrl, headers: videoHeaders));
+          print('DEBUG added: $quality (cached=$fromCache)');
         } catch (e) {
           print('DEBUG getVideoList error for ${server['url']}: $e');
         }
       }
-      print('DEBUG getVideoList final videos count: ${videos.length}');
+      print('DEBUG final videos count: ${videos.length}');
       return videos;
     } catch (e) {
       print('DEBUG getVideoList error: $e');
