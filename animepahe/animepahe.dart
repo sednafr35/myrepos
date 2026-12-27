@@ -231,12 +231,15 @@ class AnimePaheSource extends MProvider {
     return out;
   }
 
-  /// Manuel base64 encode (D4rt'te base64Encode yok)
-  String _base64EncodeString(String input) {
+  /// Manuel ASCII→byte→base64 (D4rt'te utf8.encode ve base64Encode yok)
+  String _asciiToBase64(String input) {
     const chars = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/';
-    final bytes = utf8.encode(input);
+    final bytes = <int>[];
+    for (int i = 0; i < input.length; i++) {
+      bytes.add(input.codeUnitAt(i) & 0xFF);
+    }
     var result = StringBuffer();
-    for (var i = 0; i < bytes.length; i += 3) {
+    for (int i = 0; i < bytes.length; i += 3) {
       final b1 = bytes[i];
       final b2 = i + 1 < bytes.length ? bytes[i + 1] : 0;
       final b3 = i + 2 < bytes.length ? bytes[i + 2] : 0;
@@ -464,7 +467,7 @@ class AnimePaheSource extends MProvider {
           }
 
           // Modified manifest'i data URI olarak mpv'ye ver
-          final manifestBase64 = _base64EncodeString(modifiedManifest);
+          final manifestBase64 = _asciiToBase64(modifiedManifest);
           final dataUri = 'data:application/vnd.apple.mpegurl;base64,$manifestBase64';
 
           String quality = '';
