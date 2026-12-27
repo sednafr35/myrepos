@@ -116,17 +116,27 @@ class AnimePaheSource extends MProvider {
   }
 
   // 🎯 Proxy ayakta mı? (10sn cache)
-  Future<bool> _isProxyAlive() async {
+    Future<bool> _isProxyAlive() async {
     final now = DateTime.now().millisecondsSinceEpoch;
     if (_proxyAlive != null && (now - _proxyCheckTime) < 10000) {
       return _proxyAlive!;
     }
     try {
+      // 🆕 Ek güvence: getProxyPort RPC'si ile portu doğrula
+      final portResult = await BridgeDispatcher().invokeMethod('getProxyPort', {});
+      final port = int.tryParse(portResult?.toString() ?? '0') ?? 0;
+      if (port <= 0) {
+        _proxyAlive = false;
+        print('DEBUG proxy port=$port (dead)');
+        _proxyCheckTime = now;
+        return false;
+      }
+
       final ping = await client.get(
-        Uri.parse('http://127.0.0.1:$_proxyPort/ping'),
+        Uri.parse('http://127.0.0.1:$port/ping'),
       ).timeout(const Duration(seconds: 2));
       _proxyAlive = ping.statusCode == 200;
-      print('DEBUG proxy ping: ${ping.statusCode} alive=$_proxyAlive');
+      print('DEBUG proxy ping: ${ping.statusCode} alive=$_proxyAlive port=$port');
     } catch (e) {
       _proxyAlive = false;
       print('DEBUG proxy ping FAILED: $e');
