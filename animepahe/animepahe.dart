@@ -32,7 +32,7 @@ class AnimePaheSource extends MProvider {
     if (cfMitigated == 'challenge') return true;
 
     if (res.statusCode == 403 || res.statusCode == 503) {
-      final body = res.body.toString().toLowerCase();
+      final body = (res.body ?? '').toString().toLowerCase();
       return body.contains('cf-chl-bypass') ||
              body.contains('checking your browser') ||
              body.contains('ddos protection by cloudflare') ||
@@ -42,25 +42,26 @@ class AnimePaheSource extends MProvider {
     return false;
   }
 
-  bool _isJson(String body) {
+  bool _isJson(String? body) {
+    if (body == null) return false;
     final t = body.trim();
     if (t.isEmpty) return false;
     return t.startsWith('{') || t.startsWith('[');
   }
 
-  String _extractJson(String body) {
+  String _extractJson(String? body) {
+    if (body == null) return '';
     if (_isJson(body)) return body.trim();
-    
+
     final pre = RegExp(r'<pre[^>]*>([\s\S]*?)</pre>', caseSensitive: false).firstMatch(body);
-    if (pre != null && _isJson(pre.group(1) ?? '')) return pre.group(1)!.trim();
-    
+    if (pre != null && _isJson(pre.group(1))) return pre.group(1)!.trim();
+
     final j = RegExp(r'\{[\s\S]*"data"[\s\S]*\}').firstMatch(body);
     if (j != null) return j.group(0)!.trim();
-    
+
     return body;
   }
 
-  
   String _fixImageUrl(String? url) {
     if (url == null || url.isEmpty) return '';
     if (url.startsWith('http')) return url;
@@ -76,12 +77,13 @@ class AnimePaheSource extends MProvider {
     for (int attempt = 0; attempt < maxAttempts; attempt++) {
       try {
         final res = await client.get(Uri.parse(url), headers: headers);
-        if (res.statusCode == 200 && (!expectJson || _isJson(res.body))) {
-          return res.body;
+        final body = res.body ?? '';   // ← NULL GUARD
+        if (res.statusCode == 200 && (!expectJson || _isJson(body))) {
+          return body;
         }
-        lastBody = res.body;
+        lastBody = body;
 
-        if (!_isCloudflareBlocked(res)) return res.body;
+        if (!_isCloudflareBlocked(res)) return body;
 
         await evaluateJavascriptViaWebview(
           'https://animepahe.pw/',
@@ -91,15 +93,16 @@ class AnimePaheSource extends MProvider {
         );
 
         final res2 = await client.get(Uri.parse(url), headers: headers);
-        if (res2.statusCode == 200 && (!expectJson || _isJson(res2.body))) {
-          return res2.body;
+        final body2 = res2.body ?? '';   // ← NULL GUARD
+        if (res2.statusCode == 200 && (!expectJson || _isJson(body2))) {
+          return body2;
         }
-        lastBody = res2.body;
+        lastBody = body2;
 
         final wv = await evaluateJavascriptViaWebview(url, headers, [], time: 30);
         final json = _extractJson(wv);
         if (!expectJson || _isJson(json)) return json;
-        lastBody = wv;
+        lastBody = wv ?? '';
       } catch (e) {
         print('DEBUG _fetchWithBypass error (attempt $attempt): $e');
       }
@@ -176,7 +179,7 @@ class AnimePaheSource extends MProvider {
   Future<MManga> getDetail(String url) async {
     try {
       print('DEBUG getDetail url: $url');
-      
+
       final html = await _fetchWithBypass(url, expectJson: false);
       if (html.isEmpty) {
         print('DEBUG getDetail: html empty');
@@ -187,7 +190,7 @@ class AnimePaheSource extends MProvider {
 
       String name = 'Unknown';
       final titleEl = doc.selectFirst('h1') ?? doc.selectFirst('span.title');
-      if (titleEl != null) name = titleEl.text?.trim() ?? 'Unknown';
+      if (titleEl != null) name = (titleEl.text ?? '').trim().isNotEmpty ? titleEl.text!.trim() : 'Unknown';
 
       String imageUrl = '';
       final imgEl = doc.selectFirst('img.img-responsive') ??
@@ -198,12 +201,11 @@ class AnimePaheSource extends MProvider {
       print('DEBUG getDetail name: $name');
       print('DEBUG getDetail imageUrl: $imageUrl');
 
-      final description =
-          doc.selectFirst('div.anime-synopsis')?.text?.trim() ?? '';
+      final description = (doc.selectFirst('div.anime-synopsis')?.text ?? '').trim();
 
       final genres = <String>[];
       for (final a in doc.select('div.anime-genre ul li a')) {
-        final t = a.text?.trim() ?? '';
+        final t = (a.text ?? '').trim();
         if (t.isNotEmpty) genres.add(t);
       }
 
@@ -218,18 +220,16 @@ class AnimePaheSource extends MProvider {
       }
 
       final chapters = <MChapter>[];
-      
-      
+
       final uri = Uri.parse(url);
       final pathParts = uri.pathSegments;
       String animeSession = '';
-      
+
       if (pathParts.length >= 2 && pathParts[0] == 'anime') {
         animeSession = pathParts[1];
       }
 
       if (animeSession.isEmpty) {
-        
         final parts = url.split('/anime/');
         animeSession = parts.length > 1 ? parts[1].split('/').first : '';
       }
@@ -242,7 +242,7 @@ class AnimePaheSource extends MProvider {
           final epUrl =
               'https://animepahe.pw/api?m=release&id=$animeSession&sort=episode_asc&page=$page';
           print('DEBUG epUrl: $epUrl');
-          
+
           final epBody = await _fetchWithBypass(epUrl, expectJson: true);
           print('DEBUG epBody length: ${epBody.length}');
           print('DEBUG epBody preview: ${epBody.substring(0, epBody.length > 300 ? 300 : epBody.length)}');
@@ -265,8 +265,7 @@ class AnimePaheSource extends MProvider {
               final epNum = ep['episode']?.toString() ?? '';
 
               String upload = '';
-              final dt =
-                  DateTime.tryParse(ep['created_at']?.toString() ?? '');
+              final dt = DateTime.tryParse(ep['created_at']?.toString() ?? '');
               if (dt != null) upload = dt.millisecondsSinceEpoch.toString();
 
               chapters.add(MChapter(
@@ -280,12 +279,8 @@ class AnimePaheSource extends MProvider {
         } while (page <= lastPage && page <= 20);
 
         chapters.sort((a, b) {
-          final na = int.tryParse(
-                  (a.name ?? '').replaceAll(RegExp(r'[^0-9]'), '')) ??
-              0;
-          final nb = int.tryParse(
-                  (b.name ?? '').replaceAll(RegExp(r'[^0-9]'), '')) ??
-              0;
+          final na = int.tryParse((a.name ?? '').replaceAll(RegExp(r'[^0-9]'), '')) ?? 0;
+          final nb = int.tryParse((b.name ?? '').replaceAll(RegExp(r'[^0-9]'), '')) ?? 0;
           return nb.compareTo(na);
         });
       } else {
@@ -333,19 +328,15 @@ class AnimePaheSource extends MProvider {
         if (tagEnd < 0) break;
 
         final fullTag = remaining.substring(tagBegin, tagEnd + 1);
-        final cleanSrc =
-            regExp(src, r'kwik\.(si|yt|cx|pm)', 'kwik.cx', 0, 0);
+        final cleanSrc = regExp(src, r'kwik\.(si|yt|cx|pm)', 'kwik.cx', 0, 0);
 
         if (!seen.contains(cleanSrc)) {
           seen.add(cleanSrc);
           servers.add({
             'url': cleanSrc,
-            'fansub': regExp(
-                fullTag, r'''data-fansub\s*=\s*"([^"]*)"''', '', 1, 1),
-            'resolution': regExp(
-                fullTag, r'''data-resolution\s*=\s*"([^"]*)"''', '', 1, 1),
-            'audio': regExp(
-                fullTag, r'''data-audio\s*=\s*"([^"]*)"''', '', 1, 1),
+            'fansub': regExp(fullTag, r'''data-fansub\s*=\s*"([^"]*)"''', '', 1, 1),
+            'resolution': regExp(fullTag, r'''data-resolution\s*=\s*"([^"]*)"''', '', 1, 1),
+            'audio': regExp(fullTag, r'''data-audio\s*=\s*"([^"]*)"''', '', 1, 1),
           });
         }
         remaining = remaining.substring(tagEnd + 1);
@@ -358,29 +349,19 @@ class AnimePaheSource extends MProvider {
         try {
           final kwikRes = await client.get(
             Uri.parse(server['url']!),
-            headers: {
-              'Referer': 'https://animepahe.pw/',
-            },
+            headers: {'Referer': 'https://animepahe.pw/'},
           );
 
           if (kwikRes.statusCode != 200) continue;
 
-          final unpacked = unpackJsAndCombine(kwikRes.body);
+          final unpacked = unpackJsAndCombine(kwikRes.body ?? '');
           if (unpacked.isEmpty) continue;
 
           String hlsUrl = regExp(
-              unpacked,
-              r'''source\s*=\s*["']([^"']+\.m3u8[^"']*)["']''',
-              '',
-              1,
-              1);
+              unpacked, r'''source\s*=\s*["']([^"']+\.m3u8[^"']*)["']''', '', 1, 1);
           if (hlsUrl.isEmpty) {
             hlsUrl = regExp(
-                unpacked,
-                r'''(https?://[^\s'"<>]+\.m3u8[^\s'"<>]*)''',
-                '',
-                1,
-                1);
+                unpacked, r'''(https?://[^\s'"<>]+\.m3u8[^\s'"<>]*)''', '', 1, 1);
           }
           if (hlsUrl.isEmpty) continue;
 
