@@ -9,41 +9,35 @@ class AnimePaheSource extends MProvider {
 
   final Client client = Client();
 
-  // TÜM isteklerde (Client ve WebView) kullanılacak sabit User-Agent
-  String get _userAgent => 'Mozilla/5.0 (Windows NT 10.0; Win64; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36';
-
   @override
   bool get supportsLatest => true;
 
   @override
   String? get baseUrl => 'https://animepahe.pw';
 
+  // User-Agent YOK — runtime'ın native UA'sını kullanacak
+  // cf_clearance çerezi bu native UA'ya bağlı, sahte UA çerezi geçersiz kılar
   @override
   Map<String, String> get headers => {
-    'User-Agent': _userAgent,
     'Referer': 'https://animepahe.pw/',
     'Accept': 'application/json, text/javascript, */*; q=0.01',
     'Accept-Language': 'en-US,en;q=0.9',
   };
 
-  /// TEST DOSYASINDAKİ MANTIKLA UYUMLU CLOUDFLARE TESPİTİ
+  /// Test dosyasındaki mantıkla uyumlu Cloudflare tespiti
   bool _isCloudflareBlocked(dynamic res) {
-    // 1. Birincil ve en güvenilir kontrol: 'cf-mitigated: challenge' header'ı
-    final headers = res.headers as Map? ?? {};
+    final headers = (res.headers as Map?) ?? {};
     final cfMitigated = (headers['cf-mitigated'] ?? headers['Cf-Mitigated'] ?? '')
         .toString()
         .trim()
         .toLowerCase();
 
-    if (cfMitigated == 'challenge') {
-      return true;
-    }
+    if (cfMitigated == 'challenge') return true;
 
-    // 2. Fallback: Eğer header eksikse ama 403/503 dönüyorsa, body'de kesin challenge izi var mı?
     if (res.statusCode == 403 || res.statusCode == 503) {
       final body = res.body.toString().toLowerCase();
-      return body.contains('cf-chl-bypass') || 
-             body.contains('checking your browser') || 
+      return body.contains('cf-chl-bypass') ||
+             body.contains('checking your browser') ||
              body.contains('ddos protection by cloudflare') ||
              body.contains('turnstile');
     }
@@ -57,62 +51,84 @@ class AnimePaheSource extends MProvider {
     return t.startsWith('{') || t.startsWith('[');
   }
 
-  /// GÜÇLENDİRİLMİŞ İSTEK METODU
-  Future<String> _fetchWithBypass(String url, {bool expectJson = true}) async {
-    try {
-      // 1. Önce normal HTTP isteğini dene
-      final res = await client.get(Uri.parse(url), headers: headers);
-      
-      // Eğer istek başarılıysa ve beklenen formattaysa doğrudan dön
-      if (res.statusCode == 200 && (!expectJson || _isJson(res.body))) {
-        return res.body;
-      }
-
-      // 2. Cloudflare engeli var mı? (Yeni, test dosyasına dayalı mantık)
-      if (_isCloudflareBlocked(res)) {
-        // WebView ile bypass dene (Zaman aşımı 20 saniye)
-        String webViewBody = await evaluateJavascriptViaWebview(url, headers, [], time: 20);
-        
-        // 3. JSON bekliyorsak ama WebView HTML sarmalayıcılarla döndüyse, JSON'u ayıkla
-        if (expectJson && !_isJson(webViewBody)) {
-          // <pre> etiketi içinde JSON döndürme durumu
-          final preMatch = RegExp(r'<pre[^>]*>([\s\S]*?)</pre>', caseSensitive: false).firstMatch(webViewBody);
-          if (preMatch != null && _isJson(preMatch.group(1) ?? '')) {
-            return preMatch.group(1)!.trim();
-          }
-          
-          // "data" anahtarını içeren ilk geçerli JSON bloğunu yakala
-          final jsonMatch = RegExp(r'\{[\s\S]*"data"[\s\S]*\}').firstMatch(webViewBody);
-          if (jsonMatch != null) {
-            return jsonMatch.group(0)!.trim();
-          }
-        }
-        
-        return webViewBody;
-      }
-
-      return res.body;
-    } catch (e) {
-      return '';
-    }
+  /// WebView'dan gelen kirli HTML'den saf JSON çıkar
+  String _extractJson(String body) {
+    if (_isJson(body)) return body.trim();
+    
+    final pre = RegExp(r'<pre[^>]*>([\s\S]*?)</pre>', caseSensitive: false).firstMatch(body);
+    if (pre != null && _isJson(pre.group(1) ?? '')) return pre.group(1)!.trim();
+    
+    final j = RegExp(r'\{[\s\S]*"data"[\s\S]*\}').firstMatch(body);
+    if (j != null) return j.group(0)!.trim();
+    
+    return body;
   }
 
-  // ... (getPopular, getLatestUpdates, search, getDetail metodları aynı kalır, 
-  // sadece içlerindeki client.get ve evaluateJavascriptViaWebview karmaşık if/else'leri 
-  // aşağıdaki gibi tek satır `await _fetchWithBypass(url, expectJson: true/false)` ile değiştirilir) ...
+  /// GÜÇLENDİRİLMİŞ İSTEK METODU
+  /// 1) Normal HTTP dene
+  /// 2) Cloudflare ise ANA SAYFADA challenge'ı çöz (çerez jar'a dolar)
+  /// 3) API'yi HTTP ile TEKRARLA
+  /// 4) Fallback: WebView ile API'yi render et
+  Future<String> _fetchWithBypass(String url, {bool expectJson = true}) async {
+    const maxAttempts = 3;
+    String lastBody = '';
+
+    for (int attempt = 0; attempt < maxAttempts; attempt++) {
+      try {
+        // 1) Normal HTTP isteği
+        final res = await client.get(Uri.parse(url), headers: headers);
+        if (res.statusCode == 200 && (!expectJson || _isJson(res.body))) {
+          return res.body;
+        }
+        lastBody = res.body;
+
+        // Cloudflare engeli değilse boşver
+        if (!_isCloudflareBlocked(res)) return res.body;
+
+        // 2) Challenge'ı ANA SAYFADA çöz (çerezler shared jar'a dolar)
+        // API URL'sine WebView göndermek challenge akışını bozar
+        await evaluateJavascriptViaWebview(
+          'https://animepahe.pw/',
+          headers,
+          [],
+          time: 30,
+        );
+
+        // 3) API'yi HTTP ile TEKRARLA (artık geçerli cf_clearance var)
+        final res2 = await client.get(Uri.parse(url), headers: headers);
+        if (res2.statusCode == 200 && (!expectJson || _isJson(res2.body))) {
+          return res2.body;
+        }
+        lastBody = res2.body;
+
+        // 4) Fallback: WebView ile API URL'sini doğrudan render et
+        final wv = await evaluateJavascriptViaWebview(url, headers, [], time: 30);
+        final json = _extractJson(wv);
+        if (!expectJson || _isJson(json)) return json;
+        lastBody = wv;
+      } catch (e) {
+        // sonraki denemeye geç
+      }
+    }
+
+    return lastBody;
+  }
+
+  @override
+  Future<MPages> getPopular(int page) async => getLatestUpdates(page);
 
   @override
   Future<MPages> getLatestUpdates(int page) async {
     try {
       final url = 'https://animepahe.pw/api?m=airing&page=$page';
       final body = await _fetchWithBypass(url, expectJson: true);
-      
+
       if (!_isJson(body)) return MPages([], false);
 
       final data = jsonDecode(body);
       final list = <MManga>[];
       final items = data['data'];
-      
+
       if (items is List) {
         for (final item in items) {
           final session = item['anime_session']?.toString() ?? '';
@@ -136,19 +152,21 @@ class AnimePaheSource extends MProvider {
       final q = Uri.encodeQueryComponent(query);
       final url = 'https://animepahe.pw/api?m=search&q=$q&page=$page';
       final body = await _fetchWithBypass(url, expectJson: true);
-      
+
       if (!_isJson(body)) return MPages([], false);
 
       final data = jsonDecode(body);
       final list = <MManga>[];
       final items = data['data'];
-      
+
       if (items is List) {
         for (final item in items) {
           final session = item['session']?.toString() ?? '';
           if (session.isEmpty) continue;
+          final title = item['title']?.toString() ?? '';
+          final year = item['year']?.toString() ?? '?';
           list.add(MManga(
-            name: '${item['title']} (${item['year'] ?? '?'})',
+            name: '$title ($year)',
             link: 'https://animepahe.pw/anime/$session',
             imageUrl: item['poster']?.toString() ?? '',
           ));
@@ -167,9 +185,20 @@ class AnimePaheSource extends MProvider {
       if (html.isEmpty) return MManga(name: 'Error', link: url);
 
       final doc = parseHtml(html);
-      String name = doc.selectFirst('h1')?.text?.trim() ?? doc.selectFirst('span.title')?.text?.trim() ?? 'Unknown';
-      String imageUrl = doc.selectFirst('img.img-responsive')?.attr('src') ?? doc.selectFirst('div.anime-poster a img')?.attr('data-src') ?? '';
-      final description = doc.selectFirst('div.anime-synopsis')?.text?.trim() ?? '';
+
+      String name = 'Unknown';
+      final titleEl = doc.selectFirst('h1') ?? doc.selectFirst('span.title');
+      if (titleEl != null) name = titleEl.text?.trim() ?? 'Unknown';
+
+      String imageUrl = '';
+      final imgEl = doc.selectFirst('img.img-responsive') ??
+          doc.selectFirst('div.anime-poster a img');
+      if (imgEl != null) {
+        imageUrl = imgEl.attr('src') ?? imgEl.attr('data-src') ?? '';
+      }
+
+      final description =
+          doc.selectFirst('div.anime-synopsis')?.text?.trim() ?? '';
 
       final genres = <String>[];
       for (final a in doc.select('div.anime-genre ul li a')) {
@@ -179,36 +208,45 @@ class AnimePaheSource extends MProvider {
 
       Status status = Status.unknown;
       final low = html.toLowerCase();
-      if (low.contains('airing') || low.contains('ongoing')) status = Status.ongoing;
-      else if (low.contains('finished') || low.contains('completed')) status = Status.completed;
+      if (low.contains('currently airing') ||
+          low.contains('airing') ||
+          low.contains('ongoing')) {
+        status = Status.ongoing;
+      } else if (low.contains('finished') || low.contains('completed')) {
+        status = Status.completed;
+      }
 
       final chapters = <MChapter>[];
       final parts = url.split('/anime/');
-      final animeSession = parts.length > 1 ? parts[1].split('/').first : '';
-      
+      final animeSession =
+          parts.length > 1 ? parts[1].split('/').first : '';
+
       if (animeSession.isNotEmpty) {
         int page = 1, lastPage = 1;
         do {
-          final epUrl = 'https://animepahe.pw/api?m=release&id=$animeSession&sort=episode_asc&page=$page';
+          final epUrl =
+              'https://animepahe.pw/api?m=release&id=$animeSession&sort=episode_asc&page=$page';
           final epBody = await _fetchWithBypass(epUrl, expectJson: true);
-          
+
           if (!_isJson(epBody)) break;
-          
+
           final epData = jsonDecode(epBody);
           lastPage = epData['last_page'] ?? 1;
           final items = epData['data'];
-          
+
           if (items is List) {
             for (final ep in items) {
               final session = ep['session']?.toString() ?? '';
               if (session.isEmpty) continue;
-              
+              final epNum = ep['episode']?.toString() ?? '';
+
               String upload = '';
-              final dt = DateTime.tryParse(ep['created_at']?.toString() ?? '');
+              final dt =
+                  DateTime.tryParse(ep['created_at']?.toString() ?? '');
               if (dt != null) upload = dt.millisecondsSinceEpoch.toString();
-              
+
               chapters.add(MChapter(
-                name: 'Episode ${ep['episode']}',
+                name: 'Episode $epNum',
                 url: 'https://animepahe.pw/play/$animeSession/$session',
                 dateUpload: upload,
               ));
@@ -218,13 +256,25 @@ class AnimePaheSource extends MProvider {
         } while (page <= lastPage && page <= 20);
 
         chapters.sort((a, b) {
-          final na = int.tryParse((a.name ?? '').replaceAll(RegExp(r'[^0-9]'), '')) ?? 0;
-          final nb = int.tryParse((b.name ?? '').replaceAll(RegExp(r'[^0-9]'), '')) ?? 0;
+          final na = int.tryParse(
+                  (a.name ?? '').replaceAll(RegExp(r'[^0-9]'), '')) ??
+              0;
+          final nb = int.tryParse(
+                  (b.name ?? '').replaceAll(RegExp(r'[^0-9]'), '')) ??
+              0;
           return nb.compareTo(na);
         });
       }
 
-      return MManga(name: name, link: url, imageUrl: imageUrl, description: description, genre: genres, status: status, chapters: chapters);
+      return MManga(
+        name: name,
+        link: url,
+        imageUrl: imageUrl,
+        description: description,
+        genre: genres,
+        status: status,
+        chapters: chapters,
+      );
     } catch (e) {
       return MManga(name: 'Error', link: url);
     }
@@ -244,70 +294,96 @@ class AnimePaheSource extends MProvider {
       while (remaining.isNotEmpty) {
         final src = regExp(remaining, srcPattern, '', 1, 1);
         if (src.isEmpty) break;
-        
+
         final tagStart = remaining.indexOf('data-src="$src"');
         if (tagStart < 0) break;
-        
+
         var tagBegin = tagStart;
         while (tagBegin > 0 && remaining[tagBegin] != '<') tagBegin--;
         final tagEnd = remaining.indexOf('>', tagStart);
         if (tagEnd < 0) break;
-        
+
         final fullTag = remaining.substring(tagBegin, tagEnd + 1);
-        final cleanSrc = regExp(src, r'kwik\.(si|yt|cx|pm)', 'kwik.cx', 0, 0);
-        
+        final cleanSrc =
+            regExp(src, r'kwik\.(si|yt|cx|pm)', 'kwik.cx', 0, 0);
+
         if (!seen.contains(cleanSrc)) {
           seen.add(cleanSrc);
           servers.add({
             'url': cleanSrc,
-            'fansub': regExp(fullTag, r'''data-fansub\s*=\s*"([^"]*)"''', '', 1, 1),
-            'resolution': regExp(fullTag, r'''data-resolution\s*=\s*"([^"]*)"''', '', 1, 1),
-            'audio': regExp(fullTag, r'''data-audio\s*=\s*"([^"]*)"''', '', 1, 1),
+            'fansub': regExp(
+                fullTag, r'''data-fansub\s*=\s*"([^"]*)"''', '', 1, 1),
+            'resolution': regExp(
+                fullTag, r'''data-resolution\s*=\s*"([^"]*)"''', '', 1, 1),
+            'audio': regExp(
+                fullTag, r'''data-audio\s*=\s*"([^"]*)"''', '', 1, 1),
           });
         }
         remaining = remaining.substring(tagEnd + 1);
       }
-      
+
       if (servers.isEmpty) return [];
 
       final videos = <MVideo>[];
       for (final server in servers) {
         try {
-          // Kwik isteğinde de aynı User-Agent'ı kullanmak kritik öneme sahiptir
-          final kwikRes = await client.get(Uri.parse(server['url']!), headers: {
-            'Referer': 'https://animepahe.pw/',
-            'User-Agent': _userAgent,
-          });
-          
+          // Kwik isteğinde de User-Agent YOK — runtime native UA kullansın
+          final kwikRes = await client.get(
+            Uri.parse(server['url']!),
+            headers: {
+              'Referer': 'https://animepahe.pw/',
+            },
+          );
+
           if (kwikRes.statusCode != 200) continue;
-          
+
           final unpacked = unpackJsAndCombine(kwikRes.body);
           if (unpacked.isEmpty) continue;
 
-          String hlsUrl = regExp(unpacked, r'''source\s*=\s*["']([^"']+\.m3u8[^"']*)["']''', '', 1, 1);
+          String hlsUrl = regExp(
+              unpacked,
+              r'''source\s*=\s*["']([^"']+\.m3u8[^"']*)["']''',
+              '',
+              1,
+              1);
           if (hlsUrl.isEmpty) {
-            hlsUrl = regExp(unpacked, r'''(https?://[^\s'"<>]+\.m3u8[^\s'"<>]*)''', '', 1, 1);
+            hlsUrl = regExp(
+                unpacked,
+                r'''(https?://[^\s'"<>]+\.m3u8[^\s'"<>]*)''',
+                '',
+                1,
+                1);
           }
           if (hlsUrl.isEmpty) continue;
-          
+
           hlsUrl = hlsUrl
               .replaceAll(RegExp(r'\\+$'), '')
               .replaceAll('/stream/', '/hls/')
               .replaceAll('uwu.m3u8', 'owo.m3u8');
 
           String quality = '';
-          if ((server['resolution'] ?? '').isNotEmpty) quality += '${server['resolution']}p';
-          quality += (server['audio'] == 'eng' || server['audio'] == 'dub') ? ' Dub' : ' Sub';
-          
+          if ((server['resolution'] ?? '').isNotEmpty) {
+            quality += '${server['resolution']}p';
+          }
+          quality += (server['audio'] == 'eng' || server['audio'] == 'dub')
+              ? ' Dub'
+              : ' Sub';
+
           final fansub = server['fansub'] ?? '';
-          if (fansub.isNotEmpty && fansub != 'RAW') quality += ' [$fansub]';
+          if (fansub.isNotEmpty && fansub != 'RAW') {
+            quality += ' [$fansub]';
+          }
           if (quality.isEmpty) quality = 'Server';
 
-          videos.add(MVideo(hlsUrl, quality, hlsUrl, headers: {
-            'Referer': 'https://kwik.cx/',
-            'Origin': 'https://kwik.cx',
-            'User-Agent': _userAgent,
-          }));
+          videos.add(MVideo(
+            hlsUrl,
+            quality,
+            hlsUrl,
+            headers: {
+              'Referer': 'https://kwik.cx/',
+              'Origin': 'https://kwik.cx',
+            },
+          ));
         } catch (e) {
           continue;
         }
@@ -320,12 +396,16 @@ class AnimePaheSource extends MProvider {
 
   @override
   Future<List<String>> getPageList(String url) async => [];
+
   @override
   Future<String> getHtmlContent(String name, String url) async => '';
+
   @override
   Future<String> cleanHtmlContent(String html) async => html;
+
   @override
   List<dynamic> getFilterList() => [];
+
   @override
   List<dynamic> getSourcePreferences() => [];
 }
