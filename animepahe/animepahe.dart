@@ -23,8 +23,8 @@ class AnimePaheSource extends MProvider {
   };
 
   bool _isCloudflareBlocked(dynamic res) {
-    final headers = (res.headers as Map?) ?? {};
-    final cfMitigated = (headers['cf-mitigated'] ?? headers['Cf-Mitigated'] ?? '')
+    final resHeaders = (res.headers as Map?) ?? {};
+    final cfMitigated = (resHeaders['cf-mitigated'] ?? resHeaders['Cf-Mitigated'] ?? '')
         .toString()
         .trim()
         .toLowerCase();
@@ -60,7 +60,7 @@ class AnimePaheSource extends MProvider {
     return body;
   }
 
-  /// Poster URL'lerini tam URL yap
+  
   String _fixImageUrl(String? url) {
     if (url == null || url.isEmpty) return '';
     if (url.startsWith('http')) return url;
@@ -101,7 +101,7 @@ class AnimePaheSource extends MProvider {
         if (!expectJson || _isJson(json)) return json;
         lastBody = wv;
       } catch (e) {
-        // sonraki denemeye geç
+        print('DEBUG _fetchWithBypass error (attempt $attempt): $e');
       }
     }
 
@@ -175,8 +175,13 @@ class AnimePaheSource extends MProvider {
   @override
   Future<MManga> getDetail(String url) async {
     try {
+      print('DEBUG getDetail url: $url');
+      
       final html = await _fetchWithBypass(url, expectJson: false);
-      if (html.isEmpty) return MManga(name: 'Error', link: url);
+      if (html.isEmpty) {
+        print('DEBUG getDetail: html empty');
+        return MManga(name: 'Error', link: url);
+      }
 
       final doc = parseHtml(html);
 
@@ -190,6 +195,8 @@ class AnimePaheSource extends MProvider {
       if (imgEl != null) {
         imageUrl = _fixImageUrl(imgEl.attr('src') ?? imgEl.attr('data-src'));
       }
+      print('DEBUG getDetail name: $name');
+      print('DEBUG getDetail imageUrl: $imageUrl');
 
       final description =
           doc.selectFirst('div.anime-synopsis')?.text?.trim() ?? '';
@@ -212,7 +219,7 @@ class AnimePaheSource extends MProvider {
 
       final chapters = <MChapter>[];
       
-      // URL'den animeSession'i çıkar
+      
       final uri = Uri.parse(url);
       final pathParts = uri.pathSegments;
       String animeSession = '';
@@ -222,23 +229,34 @@ class AnimePaheSource extends MProvider {
       }
 
       if (animeSession.isEmpty) {
-        // Fallback: eski yöntem
+        
         final parts = url.split('/anime/');
         animeSession = parts.length > 1 ? parts[1].split('/').first : '';
       }
+
+      print('DEBUG animeSession: $animeSession');
 
       if (animeSession.isNotEmpty) {
         int page = 1, lastPage = 1;
         do {
           final epUrl =
               'https://animepahe.pw/api?m=release&id=$animeSession&sort=episode_asc&page=$page';
+          print('DEBUG epUrl: $epUrl');
+          
           final epBody = await _fetchWithBypass(epUrl, expectJson: true);
+          print('DEBUG epBody length: ${epBody.length}');
+          print('DEBUG epBody preview: ${epBody.substring(0, epBody.length > 300 ? 300 : epBody.length)}');
 
-          if (!_isJson(epBody)) break;
+          if (!_isJson(epBody)) {
+            print('DEBUG epBody is not JSON');
+            break;
+          }
 
           final epData = jsonDecode(epBody);
           lastPage = epData['last_page'] ?? 1;
           final items = epData['data'];
+
+          print('DEBUG epData lastPage: $lastPage, items count: ${items is List ? items.length : 0}');
 
           if (items is List) {
             for (final ep in items) {
@@ -270,7 +288,11 @@ class AnimePaheSource extends MProvider {
               0;
           return nb.compareTo(na);
         });
+      } else {
+        print('DEBUG animeSession is empty, skipping episodes');
       }
+
+      print('DEBUG chapters count: ${chapters.length}');
 
       return MManga(
         name: name,
@@ -282,6 +304,7 @@ class AnimePaheSource extends MProvider {
         chapters: chapters,
       );
     } catch (e) {
+      print('DEBUG getDetail error: $e');
       return MManga(name: 'Error', link: url);
     }
   }
