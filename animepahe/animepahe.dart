@@ -145,7 +145,7 @@ class AnimePaheSource extends MProvider {
     return servers;
   }
 
-  
+  // ============ DEAN EDWARDS P.A.C.K.E.R UNPACKER ============
   String _e(int n, int a) {
     if (n < a) {
       final r = n % a;
@@ -155,32 +155,58 @@ class AnimePaheSource extends MProvider {
     return _e(n ~/ a, a) + (r > 35 ? String.fromCharCode(r + 29) : r.toRadixString(36));
   }
 
+  (int, int)? _readInt(String code, int i) {
+    final m = RegExp(r'^\d+').matchAsPrefix(code, i);
+    if (m == null) return null;
+    return (int.parse(m.group(0)!), m.end);
+  }
+
+  
+  (String, int)? _readJsString(String code, int i) {
+    if (i >= code.length || code[i] != "'") return null;
+    final sb = StringBuffer();
+    int j = i + 1;
+    while (j < code.length) {
+      final ch = code[j];
+      if (ch == r'\') {
+        if (j + 1 >= code.length) break;
+        final nx = code[j + 1];
+        if (nx == r'\') { sb.write(r'\'); j += 2; }
+        else if (nx == "'") { sb.write("'"); j += 2; }
+        else if (nx == 'n') { sb.write('\n'); j += 2; }
+        else if (nx == 'r') { sb.write('\r'); j += 2; }
+        else if (nx == 't') { sb.write('\t'); j += 2; }
+        else if (nx == '0') { sb.write('\0'); j += 2; }
+        else { sb.write(ch); sb.write(nx); j += 2; } // \\w -> \w
+      } else if (ch == "'") {
+        j++; break;
+      } else {
+        sb.write(ch); j++;
+      }
+    }
+    return (sb.toString(), j);
+  }
+
   String _decodeOne(String code, int start) {
     final rp = code.indexOf('return p}', start);
     if (rp < 0) return '';
-    final pStart = code.indexOf("('", rp);
-    if (pStart < 0) return '';
-    final pBegin = pStart + 2;
-    final pEnd = code.indexOf("',", pBegin);
-    if (pEnd < 0) return '';
-    String p = code.substring(pBegin, pEnd);
-
-    final afterP = pEnd + 2;
-    final c1 = code.indexOf(',', afterP);
-    if (c1 < 0) return '';
-    final a = int.tryParse(code.substring(afterP, c1).trim()) ?? 0;
-    final c2 = code.indexOf(',', c1 + 1);
-    if (c2 < 0) return '';
-    final c = int.tryParse(code.substring(c1 + 1, c2).trim()) ?? 0;
-
-    final dStart = code.indexOf("'", c2 + 1);
-    if (dStart < 0) return '';
-    final dBegin = dStart + 1;
-    final dEnd = code.indexOf("'.split", dBegin);
-    if (dEnd < 0) return '';
-    final dict = code.substring(dBegin, dEnd);
-    final k = dict.split('|');
-
+    int j = rp + 'return p}'.length;
+    while (j < code.length && (code[j] == ' ' || code[j] == '\n' || code[j] == '\r' || code[j] == '\t')) j++;
+    if (j >= code.length || code[j] != '(') return '';
+    j++; // skip '('
+    final pr = _readJsString(code, j);
+    if (pr == null) return '';
+    String p = pr.$1;
+    j = pr.$2;
+    while (j < code.length && code[j] != ',') j++; j++;
+    final ar = _readInt(code, j); if (ar == null) return '';
+    final a = ar.$1; j = ar.$2;
+    while (j < code.length && code[j] != ',') j++; j++;
+    final cr = _readInt(code, j); if (cr == null) return '';
+    final c = cr.$1; j = cr.$2;
+    while (j < code.length && code[j] != ',') j++; j++;
+    final dr = _readJsString(code, j); if (dr == null) return '';
+    final k = dr.$1.split('|');
     if (a == 0) return '';
     for (int i = c - 1; i >= 0; i--) {
       if (i >= k.length) continue;
@@ -381,9 +407,7 @@ class AnimePaheSource extends MProvider {
           if (kwikRes.statusCode != 200) continue;
           final kwikBody = (kwikRes.body ?? '').toString();
 
-          
           String search = unpackJsAndCombine(kwikBody);
-          
           if (!search.contains('.m3u8')) {
             search = _unpackAll(kwikBody);
           }
@@ -391,7 +415,6 @@ class AnimePaheSource extends MProvider {
           print('DEBUG search has .m3u8? ${search.contains(".m3u8")}');
           print('DEBUG search preview: ${search.substring(0, search.length > 400 ? 400 : search.length)}');
 
-          
           final m = RegExp(r'''https?://[^\s'"<>]+\.m3u8[^\s'"<>]*''').firstMatch(search);
           String hlsUrl = m?.group(0) ?? '';
 
