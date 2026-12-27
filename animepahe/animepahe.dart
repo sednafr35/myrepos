@@ -110,8 +110,8 @@ class AnimePaheSource extends MProvider {
     return lastBody;
   }
 
-  List<Map<String, String>> _extractKwikServers(String html) {
-    final servers = <Map<String, String>>[];
+  List> _extractKwikServers(String html) {
+    final servers = >[];
     final seen = <String>[];
     String remaining = html;
     final srcPattern = r'''data-src\s*=\s*"([^"]*kwik[^"]*)"''';
@@ -440,11 +440,18 @@ class AnimePaheSource extends MProvider {
             'Accept': 'application/vnd.apple.mpegurl',
           };
 
-          // === TEK-DEĞİŞKEN TEST: manifest + ilk segment + set-cookie ===
+          // === TEK-DEĞİŞKEN TEST: manifest + headers/redirect + ilk segment + set-cookie ===
           try {
             final manRes = await client.get(Uri.parse(hlsUrl), headers: videoHeaders);
             final manBody = (manRes.body ?? '').toString();
             print('DEBUG [MANIFEST] status=${manRes.statusCode} m3u8=${manBody.contains("#EXTM3U")}');
+
+            final rh = (manRes.headers as Map?) ?? {};
+            final loc = (rh['location'] ?? rh['Location'] ?? 'NONE').toString();
+            final cfMit = (rh['cf-mitigated'] ?? rh['Cf-Mitigated'] ?? 'NONE').toString();
+            final cfRay = (rh['cf-ray'] ?? rh['Cf-Ray'] ?? 'NONE').toString();
+            final srv = (rh['server'] ?? rh['Server'] ?? 'NONE').toString();
+            print('DEBUG [MANIFEST-HEADERS] location=$loc cf-mitigated=$cfMit cf-ray=$cfRay server=$srv');
 
             final sc = (manRes.headers['set-cookie'] ?? '').toString();
             print('DEBUG [SET-COOKIE] ${sc.isEmpty ? "NONE" : sc.substring(0, sc.length > 80 ? 80 : sc.length)}');
