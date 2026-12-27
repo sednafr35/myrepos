@@ -145,7 +145,7 @@ class AnimePaheSource extends MProvider {
     return servers;
   }
 
-  // ============ DEAN EDWARDS P.A.C.K.E.R UNPACKER ============
+  // ============ DEAN EDWARDS P.A.C.K.E.R UNPACKER (v4 - basit tarayıcı) ============
   String _e(int n, int a) {
     if (n < a) {
       final r = n % a;
@@ -155,58 +155,53 @@ class AnimePaheSource extends MProvider {
     return _e(n ~/ a, a) + (r > 35 ? String.fromCharCode(r + 29) : r.toRadixString(36));
   }
 
-  (int, int)? _readInt(String code, int i) {
-    final m = RegExp(r'^\d+').matchAsPrefix(code, i);
-    if (m == null) return null;
-    return (int.parse(m.group(0)!), m.end);
-  }
-
-  
-  (String, int)? _readJsString(String code, int i) {
+  /// JS string literal'ini okur: \' kaçışlarını atlayarak kapanış tırnağını bulur.
+  /// Kaçışları çözmez, sadece string sınırlarını bulur.
+  (String, int)? _readJsStringBounds(String code, int i) {
     if (i >= code.length || code[i] != "'") return null;
-    final sb = StringBuffer();
     int j = i + 1;
     while (j < code.length) {
-      final ch = code[j];
-      if (ch == r'\') {
-        if (j + 1 >= code.length) break;
-        final nx = code[j + 1];
-        if (nx == r'\') { sb.write(r'\'); j += 2; }
-        else if (nx == "'") { sb.write("'"); j += 2; }
-        else if (nx == 'n') { sb.write('\n'); j += 2; }
-        else if (nx == 'r') { sb.write('\r'); j += 2; }
-        else if (nx == 't') { sb.write('\t'); j += 2; }
-        else if (nx == '0') { sb.write('\0'); j += 2; }
-        else { sb.write(ch); sb.write(nx); j += 2; } // \\w -> \w
-      } else if (ch == "'") {
-        j++; break;
+      if (code[j] == r'\') {
+        j += 2; // kaçış sekansını atla (\' veya \\)
+      } else if (code[j] == "'") {
+        return (code.substring(i + 1, j), j + 1);
       } else {
-        sb.write(ch); j++;
+        j++;
       }
     }
-    return (sb.toString(), j);
+    return null;
   }
 
   String _decodeOne(String code, int start) {
     final rp = code.indexOf('return p}', start);
     if (rp < 0) return '';
+    
     int j = rp + 'return p}'.length;
     while (j < code.length && (code[j] == ' ' || code[j] == '\n' || code[j] == '\r' || code[j] == '\t')) j++;
     if (j >= code.length || code[j] != '(') return '';
-    j++; // skip '('
-    final pr = _readJsString(code, j);
+    j++;
+
+    final pr = _readJsStringBounds(code, j);
     if (pr == null) return '';
     String p = pr.$1;
     j = pr.$2;
-    while (j < code.length && code[j] != ',') j++; j++;
-    final ar = _readInt(code, j); if (ar == null) return '';
-    final a = ar.$1; j = ar.$2;
-    while (j < code.length && code[j] != ',') j++; j++;
-    final cr = _readInt(code, j); if (cr == null) return '';
-    final c = cr.$1; j = cr.$2;
-    while (j < code.length && code[j] != ',') j++; j++;
-    final dr = _readJsString(code, j); if (dr == null) return '';
+
+    while (j < code.length && code[j] != ',') j++;
+    j++;
+    final aEnd = code.indexOf(',', j);
+    if (aEnd < 0) return '';
+    final a = int.tryParse(code.substring(j, aEnd).trim()) ?? 0;
+    j = aEnd + 1;
+
+    final cEnd = code.indexOf(',', j);
+    if (cEnd < 0) return '';
+    final c = int.tryParse(code.substring(j, cEnd).trim()) ?? 0;
+    j = cEnd + 1;
+
+    final dr = _readJsStringBounds(code, j);
+    if (dr == null) return '';
     final k = dr.$1.split('|');
+
     if (a == 0) return '';
     for (int i = c - 1; i >= 0; i--) {
       if (i >= k.length) continue;
