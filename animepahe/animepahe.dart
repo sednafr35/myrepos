@@ -145,7 +145,7 @@ class AnimePaheSource extends MProvider {
     return servers;
   }
 
-  // ============ DEAN EDWARDS P.A.C.K.E.R UNPACKER (v4) ============
+  // ============ DEAN EDWARDS P.A.C.K.E.R UNPACKER ============
   String _e(int n, int a) {
     if (n < a) {
       final r = n % a;
@@ -339,8 +339,9 @@ class AnimePaheSource extends MProvider {
         while (keepGoing && page <= 20) {
           final epUrl = 'https://animepahe.pw/api?m=release&id=$animeSession&sort=episode_asc&page=$page';
           final epBody = await _fetchWithBypass(epUrl, expectJson: true);
-          if (!_isJson(epBody)) { keepGoing = false; }
-          else {
+          if (!_isJson(epBody)) {
+            keepGoing = false;
+          } else {
             final epData = jsonDecode(epBody);
             lastPage = epData['last_page'] ?? 1;
             final items = epData['data'];
@@ -402,50 +403,51 @@ class AnimePaheSource extends MProvider {
           final kwikBody = (kwikRes.body ?? '').toString();
 
           String search = unpackJsAndCombine(kwikBody);
-          if (!search.contains('.m3u8')) {
-            search = _unpackAll(kwikBody);
-          }
+          if (!search.contains('.m3u8')) search = _unpackAll(kwikBody);
 
           final m = RegExp(r'''https?://[^\s'"<>]+\.m3u8[^\s'"<>]*''').firstMatch(search);
           String hlsUrl = m?.group(0) ?? '';
-
-          if (!hlsUrl.startsWith('http') || !hlsUrl.contains('.m3u8') || hlsUrl.length > 600) {
-            continue;
-          }
+          if (!hlsUrl.startsWith('http') || !hlsUrl.contains('.m3u8') || hlsUrl.length > 600) continue;
 
           hlsUrl = hlsUrl
               .replaceAll(RegExp(r'\\+$'), '')
               .replaceAll('/stream/', '/hls/')
               .replaceAll('uwu.m3u8', 'owo.m3u8');
 
-          // === DOĞRU REFERER: kwik.cx (uwucdn.top bunu bekler) ===
-          final videoHeaders = {'Referer': 'https://kwik.cx/'};
+          final videoHeaders = <String, String>{'Referer': 'https://kwik.cx/'};
 
-          // 1) Hızlı doğrulama: client.get ile m3u8
+          // m3u8'i client.get ile doğrula (cf_clearance'lı jar kullanır)
           bool playable = false;
           try {
             final testRes = await client.get(Uri.parse(hlsUrl), headers: videoHeaders);
             final tb = (testRes.body ?? '').toString();
             if (testRes.statusCode == 200 && (tb.contains('#EXTM3U') || tb.contains('#EXT-X-'))) {
               playable = true;
+              // set-cookie varsa mpv'ye Cookie olarak taşı
+              final sc = (testRes.headers['set-cookie'] ?? testRes.headers['Set-Cookie'] ?? '').toString();
+              if (sc.isNotEmpty) {
+                final val = sc.split(';')[0];
+                videoHeaders['Cookie'] = val;
+                print('DEBUG captured set-cookie for mpv');
+              }
               print('DEBUG m3u8 direct OK [${server['resolution']}p]');
             } else {
-              print('DEBUG m3u8 direct status=${testRes.statusCode} [${server['resolution']}p]');
+              print('DEBUG m3u8 direct FAIL status=${testRes.statusCode} [${server['resolution']}p]');
             }
           } catch (e) {
             print('DEBUG m3u8 direct error: $e');
           }
 
-          // 2) 403 ise -> WebView ile m3u8 host'unun challenge'ını çöz (çerez shared jar'a dolar)
+          // 403 ise WebView ile m3u8 host challenge'ını çöz (çerez shared jar'a dolar)
           if (!playable) {
             try {
               final wv = await evaluateJavascriptViaWebview(hlsUrl, videoHeaders, [], time: 30);
               final wvs = (wv ?? '').toString();
               if (wvs.contains('#EXTM3U') || wvs.contains('#EXT-X-')) {
                 playable = true;
-                print('DEBUG m3u8 via webview OK [${server['resolution']}p] len=${wvs.length}');
+                print('DEBUG m3u8 via webview OK [${server['resolution']}p]');
               } else {
-                print('DEBUG m3u8 via webview NO m3u8 [${server['resolution']}p] len=${wvs.length}');
+                print('DEBUG m3u8 via webview NO m3u8 [${server['resolution']}p]');
               }
             } catch (e) {
               print('DEBUG m3u8 webview error: $e');
