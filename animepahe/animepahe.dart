@@ -155,57 +155,33 @@ class AnimePaheSource extends MProvider {
     return _e(n ~/ a, a) + (r > 35 ? String.fromCharCode(r + 29) : r.toRadixString(36));
   }
 
-  (String, int)? _readString(String code, int i) {
-    if (i >= code.length || code[i] != "'") return null;
-    final sb = StringBuffer();
-    int j = i + 1;
-    while (j < code.length) {
-      final ch = code[j];
-      if (ch == r'\') {
-        if (j + 1 < code.length) { sb.write(code[j + 1]); j += 2; }
-        else break;
-      } else if (ch == "'") {
-        j++; break;
-      } else {
-        sb.write(ch); j++;
-      }
-    }
-    return (sb.toString(), j);
-  }
-
-  (int, int)? _readInt(String code, int i) {
-    final m = RegExp(r'^\d+').matchAsPrefix(code, i);
-    if (m == null) return null;
-    return (int.parse(m.group(0)!), m.end);
-  }
-
   String _decodeOne(String code, int start) {
-    int b = code.indexOf('{', start);
-    if (b < 0) return '';
-    int depth = 0;
-    int j = b;
-    for (; j < code.length; j++) {
-      if (code[j] == '{') depth++;
-      else if (code[j] == '}') { depth--; if (depth == 0) break; }
-    }
-    if (j >= code.length) return '';
-    int k2 = j + 1;
-    if (k2 >= code.length || code[k2] != '(') return '';
-    k2++;
-    final pr = _readString(code, k2);
-    if (pr == null) return '';
-    String p = pr.$1;
-    k2 = pr.$2;
-    while (k2 < code.length && code[k2] != ',') k2++; k2++;
-    final ar = _readInt(code, k2); if (ar == null) return '';
-    final a = ar.$1; k2 = ar.$2;
-    while (k2 < code.length && code[k2] != ',') k2++; k2++;
-    final cr = _readInt(code, k2); if (cr == null) return '';
-    final c = cr.$1; k2 = cr.$2;
-    while (k2 < code.length && code[k2] != ',') k2++; k2++;
-    final kr = _readString(code, k2); if (kr == null) return '';
-    final k = kr.$1.split('|');
+    final rp = code.indexOf('return p}', start);
+    if (rp < 0) return '';
+    final pStart = code.indexOf("('", rp);
+    if (pStart < 0) return '';
+    final pBegin = pStart + 2;
+    final pEnd = code.indexOf("',", pBegin);
+    if (pEnd < 0) return '';
+    String p = code.substring(pBegin, pEnd);
 
+    final afterP = pEnd + 2;
+    final c1 = code.indexOf(',', afterP);
+    if (c1 < 0) return '';
+    final a = int.tryParse(code.substring(afterP, c1).trim()) ?? 0;
+    final c2 = code.indexOf(',', c1 + 1);
+    if (c2 < 0) return '';
+    final c = int.tryParse(code.substring(c1 + 1, c2).trim()) ?? 0;
+
+    final dStart = code.indexOf("'", c2 + 1);
+    if (dStart < 0) return '';
+    final dBegin = dStart + 1;
+    final dEnd = code.indexOf("'.split", dBegin);
+    if (dEnd < 0) return '';
+    final dict = code.substring(dBegin, dEnd);
+    final k = dict.split('|');
+
+    if (a == 0) return '';
     for (int i = c - 1; i >= 0; i--) {
       if (i >= k.length) continue;
       final val = k[i];
@@ -404,10 +380,6 @@ class AnimePaheSource extends MProvider {
           );
           if (kwikRes.statusCode != 200) continue;
           final kwikBody = (kwikRes.body ?? '').toString();
-
-          
-          print('DEBUG kwik body len: ${kwikBody.length}');
-          print('DEBUG kwik has eval block? ${kwikBody.contains("eval(function(p,a,c,k,e,d)")}');
 
           
           String search = unpackJsAndCombine(kwikBody);
