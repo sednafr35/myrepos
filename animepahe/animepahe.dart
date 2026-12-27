@@ -70,6 +70,26 @@ class AnimePaheSource extends MProvider {
     return 'https://animepahe.pw/$url';
   }
 
+  
+  String _safeText(dynamic element) {
+    if (element == null) return '';
+    try {
+      return (element.text ?? '').toString().trim();
+    } catch (e) {
+      return '';
+    }
+  }
+
+  
+  String _safeAttr(dynamic element, String attr) {
+    if (element == null) return '';
+    try {
+      return (element.attr(attr) ?? '').toString().trim();
+    } catch (e) {
+      return '';
+    }
+  }
+
   Future<String> _fetchWithBypass(String url, {bool expectJson = true}) async {
     const maxAttempts = 3;
     String lastBody = '';
@@ -77,7 +97,8 @@ class AnimePaheSource extends MProvider {
     for (int attempt = 0; attempt < maxAttempts; attempt++) {
       try {
         final res = await client.get(Uri.parse(url), headers: headers);
-        final body = res.body ?? '';   // ← NULL GUARD
+        final body = (res.body ?? '').toString();
+        
         if (res.statusCode == 200 && (!expectJson || _isJson(body))) {
           return body;
         }
@@ -93,7 +114,8 @@ class AnimePaheSource extends MProvider {
         );
 
         final res2 = await client.get(Uri.parse(url), headers: headers);
-        final body2 = res2.body ?? '';   // ← NULL GUARD
+        final body2 = (res2.body ?? '').toString();
+        
         if (res2.statusCode == 200 && (!expectJson || _isJson(body2))) {
           return body2;
         }
@@ -181,31 +203,45 @@ class AnimePaheSource extends MProvider {
       print('DEBUG getDetail url: $url');
 
       final html = await _fetchWithBypass(url, expectJson: false);
-      if (html.isEmpty) {
-        print('DEBUG getDetail: html empty');
+      
+      
+      if (html == null || html.isEmpty) {
+        print('DEBUG getDetail: html empty or null');
         return MManga(name: 'Error', link: url);
       }
 
       final doc = parseHtml(html);
+      
+      
+      if (doc == null) {
+        print('DEBUG getDetail: parseHtml returned null');
+        return MManga(name: 'Error', link: url);
+      }
 
       String name = 'Unknown';
       final titleEl = doc.selectFirst('h1') ?? doc.selectFirst('span.title');
-      if (titleEl != null) name = (titleEl.text ?? '').trim().isNotEmpty ? titleEl.text!.trim() : 'Unknown';
+      if (titleEl != null) {
+        final text = _safeText(titleEl);
+        if (text.isNotEmpty) name = text;
+      }
 
       String imageUrl = '';
       final imgEl = doc.selectFirst('img.img-responsive') ??
           doc.selectFirst('div.anime-poster a img');
       if (imgEl != null) {
-        imageUrl = _fixImageUrl(imgEl.attr('src') ?? imgEl.attr('data-src'));
+        final src = _safeAttr(imgEl, 'src');
+        final dataSrc = _safeAttr(imgEl, 'data-src');
+        imageUrl = _fixImageUrl(src.isNotEmpty ? src : dataSrc);
       }
+      
       print('DEBUG getDetail name: $name');
       print('DEBUG getDetail imageUrl: $imageUrl');
 
-      final description = (doc.selectFirst('div.anime-synopsis')?.text ?? '').trim();
+      final description = _safeText(doc.selectFirst('div.anime-synopsis'));
 
       final genres = <String>[];
       for (final a in doc.select('div.anime-genre ul li a')) {
-        final t = (a.text ?? '').trim();
+        final t = _safeText(a);
         if (t.isNotEmpty) genres.add(t);
       }
 
@@ -308,7 +344,7 @@ class AnimePaheSource extends MProvider {
   Future<List<MVideo>> getVideoList(String url) async {
     try {
       final html = await _fetchWithBypass(url, expectJson: false);
-      if (html.isEmpty) return [];
+      if (html == null || html.isEmpty) return [];
 
       final servers = <Map<String, String>>[];
       final seen = <String>[];
@@ -354,7 +390,7 @@ class AnimePaheSource extends MProvider {
 
           if (kwikRes.statusCode != 200) continue;
 
-          final unpacked = unpackJsAndCombine(kwikRes.body ?? '');
+          final unpacked = unpackJsAndCombine((kwikRes.body ?? '').toString());
           if (unpacked.isEmpty) continue;
 
           String hlsUrl = regExp(
