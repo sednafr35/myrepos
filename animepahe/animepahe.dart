@@ -63,16 +63,25 @@ class AnimePaheSource extends MProvider {
     return body;
   }
 
+  
   String _fixImageUrl(String? url) {
     if (url == null || url.isEmpty) return '';
     url = url
-        .replaceAll('i.animepahe.pw', 'animepahe.pw')
-        .replaceAll('i.animepahe.com', 'animepahe.pw')
-        .replaceAll('i.animepahe.ru', 'animepahe.pw');
-    if (url.startsWith('http')) return url;
-    if (url.startsWith('//')) return 'https:$url';
-    if (url.startsWith('/')) return 'https://animepahe.pw$url';
-    return 'https://animepahe.pw/$url';
+        .replaceAll('i.animepahe.pw', 'i.animepahe.ru')
+        .replaceAll('i.animepahe.com', 'i.animepahe.ru');
+    if (url.startsWith('//')) url = 'https:$url';
+    if (!url.startsWith('http')) {
+      url = 'https://i.animepahe.ru${url.startsWith('/') ? '' : '/'}$url';
+    }
+    return url;
+  }
+
+  String _proxyImage(String? rawUrl) {
+    final fixed = _fixImageUrl(rawUrl);
+    if (fixed.isEmpty) return '';
+    if (_proxyAlive != true) return fixed;
+    return 'http://127.0.0.1:$_proxyPort/video?videoUrl=${Uri.encodeComponent(fixed)}'
+        '&referer=${Uri.encodeComponent('https://animepahe.pw/')}';
   }
 
   String _safeText(dynamic element) {
@@ -114,7 +123,6 @@ class AnimePaheSource extends MProvider {
     return lastBody;
   }
 
-  // ✅ DÜZELTİLDİ: BridgeDispatcher KALDIRILDI (D4rt'te yok). Sadece client.get ping.
   Future<bool> _isProxyAlive() async {
     final now = DateTime.now().millisecondsSinceEpoch;
     if (_proxyAlive != null && (now - _proxyCheckTime) < 10000) {
@@ -258,6 +266,7 @@ class AnimePaheSource extends MProvider {
   @override
   Future<MPages> getLatestUpdates(int page) async {
     try {
+      await _isProxyAlive();
       final url = 'https://animepahe.pw/api?m=airing&page=$page';
       final body = await _fetchWithBypass(url, expectJson: true);
       if (!_isJson(body)) return MPages([], false);
@@ -271,7 +280,7 @@ class AnimePaheSource extends MProvider {
           list.add(MManga(
             name: item['anime_title']?.toString() ?? '',
             link: 'https://animepahe.pw/anime/$session',
-            imageUrl: _fixImageUrl(item['snapshot']?.toString()),
+            imageUrl: _proxyImage(item['snapshot']?.toString()),
           ));
         }
       }
@@ -284,6 +293,7 @@ class AnimePaheSource extends MProvider {
   @override
   Future<MPages> search(String query, int page, FilterList filterList) async {
     try {
+      await _isProxyAlive();
       final q = Uri.encodeQueryComponent(query);
       final url = 'https://animepahe.pw/api?m=search&q=$q&page=$page';
       final body = await _fetchWithBypass(url, expectJson: true);
@@ -300,7 +310,7 @@ class AnimePaheSource extends MProvider {
           list.add(MManga(
             name: '$title ($year)',
             link: 'https://animepahe.pw/anime/$session',
-            imageUrl: _fixImageUrl(item['poster']?.toString()),
+            imageUrl: _proxyImage(item['poster']?.toString()),
           ));
         }
       }
@@ -313,6 +323,7 @@ class AnimePaheSource extends MProvider {
   @override
   Future<MManga> getDetail(String url) async {
     try {
+      await _isProxyAlive();
       final html = await _fetchWithBypass(url, expectJson: false);
       if (html == null || html.isEmpty) return MManga(name: 'Error', link: url);
       final doc = parseHtml(html);
@@ -327,7 +338,7 @@ class AnimePaheSource extends MProvider {
 
       String imageUrl = '';
       final ogImg = doc.selectFirst('meta[property="og:image"]');
-      if (ogImg != null) imageUrl = _fixImageUrl(_safeAttr(ogImg, 'content'));
+      if (ogImg != null) imageUrl = _proxyImage(_safeAttr(ogImg, 'content'));
       if (imageUrl.isEmpty) {
         final imgEl = doc.selectFirst('img.img-responsive') ??
             doc.selectFirst('div.anime-poster a img') ??
@@ -336,7 +347,7 @@ class AnimePaheSource extends MProvider {
         if (imgEl != null) {
           final src = _safeAttr(imgEl, 'src');
           final dataSrc = _safeAttr(imgEl, 'data-src');
-          imageUrl = _fixImageUrl(src.isNotEmpty ? src : dataSrc);
+          imageUrl = _proxyImage(src.isNotEmpty ? src : dataSrc);
         }
       }
 
