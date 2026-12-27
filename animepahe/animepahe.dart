@@ -9,6 +9,11 @@ class AnimePaheSource extends MProvider {
 
   final Client client = Client();
 
+  // Logda görülen runtime'ın NATIVE UA'sı. cf_clearance bu UA'ya bağlı.
+  // mpv'ye bunu vererek UA mismatch'i kapatıyoruz.
+  static const String _nativeUA =
+      'Mozilla/5.0 (iPhone; CPU iPhone OS 18_7 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Mobile/15E148';
+
   @override
   bool get supportsLatest => true;
 
@@ -413,7 +418,11 @@ class AnimePaheSource extends MProvider {
               .replaceAll('/stream/', '/hls/')
               .replaceAll('uwu.m3u8', 'owo.m3u8');
 
+          // mpv'ye native UA + Referer + Accept veriyoruz.
+          // client.get zaten runtime native UA kullanıyor; mpv default 'mpv/...' UA'sını
+          // override ederek cf_clearance ile UA mismatch'i kapatıyoruz.
           final videoHeaders = <String, String>{
+            'User-Agent': _nativeUA,
             'Referer': 'https://kwik.cx/',
             'Accept': 'application/vnd.apple.mpegurl',
           };
@@ -422,29 +431,20 @@ class AnimePaheSource extends MProvider {
           try {
             final manifestRes = await client.get(Uri.parse(hlsUrl), headers: videoHeaders);
             final manifest = (manifestRes.body ?? '').toString();
-            
             if (manifestRes.statusCode == 200 && manifest.contains('#EXTM3U')) {
               playable = true;
               print('DEBUG manifest OK [${server['resolution']}p]');
-              
-              // Segment URL'lerini bul (herhangi bir uzantı)
-              final segmentUrls = RegExp(r'https?://[^\s]+\.(jpg|ts|m4s|mp4)').allMatches(manifest).map((m) => m.group(0)!).toList();
-              if (segmentUrls.isNotEmpty) {
-                print('DEBUG manifest has ${segmentUrls.length} segments');
-                final firstSeg = Uri.parse(segmentUrls.first);
-                print('DEBUG first segment domain: ${firstSeg.host}, ext: ${firstSeg.path.split('.').last}');
-                
-                // İlk segmenti test et
-                try {
-                  final segRes = await client.get(Uri.parse(segmentUrls.first), headers: videoHeaders);
-                  print('DEBUG first segment status: ${segRes.statusCode}, content-type: ${segRes.headers['content-type']}');
-                  if (segRes.statusCode == 200) {
-                    print('DEBUG segment OK — mpv .jpg uzantısını reddediyor olabilir');
-                  } else {
-                    print('DEBUG segment BLOCKED — cookie sorunu');
+
+              final segM = RegExp(r'(https?://[^\s]+/segment-1-v1-a1)\.jpg').firstMatch(manifest);
+              if (segM != null) {
+                final base = segM.group(1)!;
+                for (final ext in ['ts', 'm4s']) {
+                  try {
+                    final t = await client.get(Uri.parse('$base.$ext'), headers: videoHeaders);
+                    print('DEBUG segment .$ext status=${t.statusCode} ct=${t.headers['content-type']}');
+                  } catch (e) {
+                    print('DEBUG segment .$ext error: $e');
                   }
-                } catch (e) {
-                  print('DEBUG segment error: $e');
                 }
               }
             } else {
@@ -455,8 +455,30 @@ class AnimePaheSource extends MProvider {
           }
 
           if (!playable) {
-            print('DEBUG getVideoList SKIP not playable: ${server['url']}');
+            print('DEBUG getVideoList SKIP: ${server['url']}');
             continue;
+          }
+
+          // cf_clearance'ı WebView'dan yakala (uwucdn.top host'u için)
+          try {
+            final cookieWv = await evaluateJavascriptViaWebview(
+              hlsUrl, videoHeaders, ['document.cookie'], time: 30,
+            );
+            final cookieStr = (cookieWv ?? '').toString();
+            final cf = RegExp(r'cf_clearance=([^;]+)').firstMatch(cookieStr);
+            if (cf != null) {
+              final cfVal = cf.group(1)!.trim();
+              if (cfVal.isNotEmpty && cfVal != 'undefined') {
+                videoHeaders['Cookie'] = 'cf_clearance=$cfVal';
+                print('DEBUG cf_clearance captured, len=${cfVal.length}');
+              } else {
+                print('DEBUG cf_clearance EMPTY (HttpOnly)');
+              }
+            } else {
+              print('DEBUG cf_clearance NOT in document.cookie (HttpOnly)');
+            }
+          } catch (e) {
+            print('DEBUG cookie capture error: $e');
           }
 
           String quality = '';
@@ -467,7 +489,7 @@ class AnimePaheSource extends MProvider {
           if (quality.isEmpty) quality = 'Server';
 
           videos.add(MVideo(hlsUrl, quality, hlsUrl, headers: videoHeaders));
-          print('DEBUG getVideoList added: $quality -> $hlsUrl');
+          print('DEBUG getVideoList added: $quality (UA set, cookie=${videoHeaders.containsKey('Cookie')})');
         } catch (e) {
           print('DEBUG getVideoList error for ${server['url']}: $e');
         }
