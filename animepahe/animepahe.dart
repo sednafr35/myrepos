@@ -15,8 +15,6 @@ class AnimePaheSource extends MProvider {
   @override
   String? get baseUrl => 'https://animepahe.pw';
 
-  // User-Agent YOK — runtime'ın native UA'sını kullanacak
-  // cf_clearance çerezi bu native UA'ya bağlı, sahte UA çerezi geçersiz kılar
   @override
   Map<String, String> get headers => {
     'Referer': 'https://animepahe.pw/',
@@ -24,7 +22,6 @@ class AnimePaheSource extends MProvider {
     'Accept-Language': 'en-US,en;q=0.9',
   };
 
-  /// Test dosyasındaki mantıkla uyumlu Cloudflare tespiti
   bool _isCloudflareBlocked(dynamic res) {
     final headers = (res.headers as Map?) ?? {};
     final cfMitigated = (headers['cf-mitigated'] ?? headers['Cf-Mitigated'] ?? '')
@@ -51,7 +48,6 @@ class AnimePaheSource extends MProvider {
     return t.startsWith('{') || t.startsWith('[');
   }
 
-  /// WebView'dan gelen kirli HTML'den saf JSON çıkar
   String _extractJson(String body) {
     if (_isJson(body)) return body.trim();
     
@@ -64,29 +60,29 @@ class AnimePaheSource extends MProvider {
     return body;
   }
 
-  /// GÜÇLENDİRİLMİŞ İSTEK METODU
-  /// 1) Normal HTTP dene
-  /// 2) Cloudflare ise ANA SAYFADA challenge'ı çöz (çerez jar'a dolar)
-  /// 3) API'yi HTTP ile TEKRARLA
-  /// 4) Fallback: WebView ile API'yi render et
+  /// Poster URL'lerini tam URL yap
+  String _fixImageUrl(String? url) {
+    if (url == null || url.isEmpty) return '';
+    if (url.startsWith('http')) return url;
+    if (url.startsWith('//')) return 'https:$url';
+    if (url.startsWith('/')) return 'https://animepahe.pw$url';
+    return 'https://animepahe.pw/$url';
+  }
+
   Future<String> _fetchWithBypass(String url, {bool expectJson = true}) async {
     const maxAttempts = 3;
     String lastBody = '';
 
     for (int attempt = 0; attempt < maxAttempts; attempt++) {
       try {
-        // 1) Normal HTTP isteği
         final res = await client.get(Uri.parse(url), headers: headers);
         if (res.statusCode == 200 && (!expectJson || _isJson(res.body))) {
           return res.body;
         }
         lastBody = res.body;
 
-        // Cloudflare engeli değilse boşver
         if (!_isCloudflareBlocked(res)) return res.body;
 
-        // 2) Challenge'ı ANA SAYFADA çöz (çerezler shared jar'a dolar)
-        // API URL'sine WebView göndermek challenge akışını bozar
         await evaluateJavascriptViaWebview(
           'https://animepahe.pw/',
           headers,
@@ -94,14 +90,12 @@ class AnimePaheSource extends MProvider {
           time: 30,
         );
 
-        // 3) API'yi HTTP ile TEKRARLA (artık geçerli cf_clearance var)
         final res2 = await client.get(Uri.parse(url), headers: headers);
         if (res2.statusCode == 200 && (!expectJson || _isJson(res2.body))) {
           return res2.body;
         }
         lastBody = res2.body;
 
-        // 4) Fallback: WebView ile API URL'sini doğrudan render et
         final wv = await evaluateJavascriptViaWebview(url, headers, [], time: 30);
         final json = _extractJson(wv);
         if (!expectJson || _isJson(json)) return json;
@@ -136,7 +130,7 @@ class AnimePaheSource extends MProvider {
           list.add(MManga(
             name: item['anime_title']?.toString() ?? '',
             link: 'https://animepahe.pw/anime/$session',
-            imageUrl: item['snapshot']?.toString() ?? '',
+            imageUrl: _fixImageUrl(item['snapshot']?.toString()),
           ));
         }
       }
@@ -168,7 +162,7 @@ class AnimePaheSource extends MProvider {
           list.add(MManga(
             name: '$title ($year)',
             link: 'https://animepahe.pw/anime/$session',
-            imageUrl: item['poster']?.toString() ?? '',
+            imageUrl: _fixImageUrl(item['poster']?.toString()),
           ));
         }
       }
@@ -194,7 +188,7 @@ class AnimePaheSource extends MProvider {
       final imgEl = doc.selectFirst('img.img-responsive') ??
           doc.selectFirst('div.anime-poster a img');
       if (imgEl != null) {
-        imageUrl = imgEl.attr('src') ?? imgEl.attr('data-src') ?? '';
+        imageUrl = _fixImageUrl(imgEl.attr('src') ?? imgEl.attr('data-src'));
       }
 
       final description =
@@ -217,9 +211,21 @@ class AnimePaheSource extends MProvider {
       }
 
       final chapters = <MChapter>[];
-      final parts = url.split('/anime/');
-      final animeSession =
-          parts.length > 1 ? parts[1].split('/').first : '';
+      
+      // URL'den animeSession'i çıkar
+      final uri = Uri.parse(url);
+      final pathParts = uri.pathSegments;
+      String animeSession = '';
+      
+      if (pathParts.length >= 2 && pathParts[0] == 'anime') {
+        animeSession = pathParts[1];
+      }
+
+      if (animeSession.isEmpty) {
+        // Fallback: eski yöntem
+        final parts = url.split('/anime/');
+        animeSession = parts.length > 1 ? parts[1].split('/').first : '';
+      }
 
       if (animeSession.isNotEmpty) {
         int page = 1, lastPage = 1;
@@ -327,7 +333,6 @@ class AnimePaheSource extends MProvider {
       final videos = <MVideo>[];
       for (final server in servers) {
         try {
-          // Kwik isteğinde de User-Agent YOK — runtime native UA kullansın
           final kwikRes = await client.get(
             Uri.parse(server['url']!),
             headers: {
