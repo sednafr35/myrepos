@@ -445,7 +445,10 @@ class AnimePaheSource extends MProvider {
             final manRes = await client.get(Uri.parse(hlsUrl), headers: videoHeaders);
             final manBody = (manRes.body ?? '').toString();
             print('DEBUG [MANIFEST] status=${manRes.statusCode} m3u8=${manBody.contains("#EXTM3U")}');
-
+            
+            final rh = (manRes.headers as Map?) ?? {};
+            print('DEBUG [MANIFEST-HEADERS] location=${rh['location']} cf-mitigated=${rh['cf-mitigated']} cf-ray=${rh['cf-ray']} server=${rh['server']}');
+            
             final sc = (manRes.headers['set-cookie'] ?? '').toString();
             print('DEBUG [SET-COOKIE] ${sc.isEmpty ? "NONE" : sc.substring(0, sc.length > 80 ? 80 : sc.length)}');
 
