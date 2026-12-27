@@ -11,11 +11,11 @@
       "itemType": 1,
       "isNsfw": false,
       "hasCloudflare": true,
-      "version": "1.0.5",
+      "version": "1.0.6",
       "sourceCodeLanguage": 0,
       "sourceCodeUrl": "https://raw.githubusercontent.com/sednafr35/myrepos/main/animepahe/animepahe.dart",
       "classExtension": "AnimePaheSource",
-      "notes": "AnimePahe extension for apps."
+      "notes": "AnimePahe for Kura. Native UA, no spoofing."
     }
   ]
 }
