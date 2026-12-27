@@ -54,35 +54,16 @@ class AnimePaheSource extends MProvider {
     return body;
   }
 
-  
   String _fixImageUrl(String? url) {
     if (url == null || url.isEmpty) return '';
-
-    print('DEBUG _fixImageUrl input: $url');
-
-    
     url = url
         .replaceAll('i.animepahe.pw', 'animepahe.pw')
         .replaceAll('i.animepahe.com', 'animepahe.pw')
         .replaceAll('i.animepahe.ru', 'animepahe.pw');
-
-    if (url.startsWith('http')) {
-      print('DEBUG _fixImageUrl output (http): $url');
-      return url;
-    }
-    if (url.startsWith('//')) {
-      url = 'https:$url';
-      print('DEBUG _fixImageUrl output (//): $url');
-      return url;
-    }
-    if (url.startsWith('/')) {
-      url = 'https://animepahe.pw$url';
-      print('DEBUG _fixImageUrl output (/): $url');
-      return url;
-    }
-    url = 'https://animepahe.pw/$url';
-    print('DEBUG _fixImageUrl output (default): $url');
-    return url;
+    if (url.startsWith('http')) return url;
+    if (url.startsWith('//')) return 'https:$url';
+    if (url.startsWith('/')) return 'https://animepahe.pw$url';
+    return 'https://animepahe.pw/$url';
   }
 
   String _safeText(dynamic element) {
@@ -247,16 +228,12 @@ class AnimePaheSource extends MProvider {
       }
 
       String imageUrl = '';
-      
-      
       final ogImg = doc.selectFirst('meta[property="og:image"]');
       if (ogImg != null) {
         final ogContent = _safeAttr(ogImg, 'content');
         print('DEBUG getDetail og:image raw: $ogContent');
         imageUrl = _fixImageUrl(ogContent);
       }
-      
-      
       if (imageUrl.isEmpty) {
         final imgEl = doc.selectFirst('img.img-responsive') ??
             doc.selectFirst('div.anime-poster a img') ??
@@ -269,7 +246,6 @@ class AnimePaheSource extends MProvider {
           imageUrl = _fixImageUrl(src.isNotEmpty ? src : dataSrc);
         }
       }
-      
       print('DEBUG getDetail name: $name');
       print('DEBUG getDetail imageUrl: $imageUrl');
 
@@ -366,7 +342,6 @@ class AnimePaheSource extends MProvider {
         return [];
       }
       print('DEBUG getVideoList html length: ${html.length}');
-      print('DEBUG getVideoList html preview: ${html.substring(0, html.length > 500 ? 500 : html.length)}');
 
       final servers = _extractKwikServers(html);
       if (servers.isEmpty) {
@@ -385,32 +360,63 @@ class AnimePaheSource extends MProvider {
             headers: {'Referer': 'https://animepahe.pw/'},
           );
           print('DEBUG getVideoList kwik status: ${kwikRes.statusCode}');
-          if (kwikRes.statusCode == 200) {
-            final unpacked = unpackJsAndCombine((kwikRes.body ?? '').toString());
-            print('DEBUG getVideoList unpacked length: ${unpacked.length}');
-            if (unpacked.isNotEmpty) {
-              String hlsUrl = regExp(unpacked, r'''source\s*=\s*["']([^"']+\.m3u8[^"']*)["']''', '', 1, 1);
-              if (hlsUrl.isEmpty) {
-                hlsUrl = regExp(unpacked, r'''(https?://[^\s'"<>]+\.m3u8[^\s'"<>]*)''', '', 1, 1);
-              }
-              print('DEBUG getVideoList hlsUrl: $hlsUrl');
-              if (hlsUrl.isNotEmpty) {
-                hlsUrl = hlsUrl
-                    .replaceAll(RegExp(r'\\+$'), '')
-                    .replaceAll('/stream/', '/hls/')
-                    .replaceAll('uwu.m3u8', 'owo.m3u8');
-                String quality = '';
-                if ((server['resolution'] ?? '').isNotEmpty) quality += '${server['resolution']}p';
-                quality += (server['audio'] == 'eng' || server['audio'] == 'dub') ? ' Dub' : ' Sub';
-                final fansub = server['fansub'] ?? '';
-                if (fansub.isNotEmpty && fansub != 'RAW') quality += ' [$fansub]';
-                if (quality.isEmpty) quality = 'Server';
-                videos.add(MVideo(
-                  hlsUrl, quality, hlsUrl,
-                  headers: {'Referer': 'https://kwik.cx/', 'Origin': 'https://kwik.cx'},
-                ));
-              }
+          if (kwikRes.statusCode != 200) continue;
+
+          final kwikBody = (kwikRes.body ?? '').toString();
+          print('DEBUG getVideoList kwik body length: ${kwikBody.length}');
+
+          
+          final unpacked = unpackJsAndCombine(kwikBody);
+          print('DEBUG getVideoList unpacked length: ${unpacked.length}');
+
+          String hlsUrl = '';
+
+          if (unpacked.isNotEmpty) {
+            
+            hlsUrl = regExp(unpacked, r'''source\s*=\s*["']([^"']+\.m3u8[^"']*)["']''', '', 1, 1);
+            if (hlsUrl.isEmpty) {
+              hlsUrl = regExp(unpacked, r'''(https?://[^\s'"<>]+\.m3u8[^\s'"<>]*)''', '', 1, 1);
             }
+          }
+
+          
+          if (hlsUrl.isEmpty) {
+            print('DEBUG getVideoList trying fallback regex on raw kwik body');
+            
+            hlsUrl = regExp(kwikBody, r'''source\s*=\s*["']([^"']+\.m3u8[^"']*)["']''', '', 1, 1);
+            if (hlsUrl.isEmpty) {
+              
+              hlsUrl = regExp(kwikBody, r'''src\s*=\s*["']([^"']+\.m3u8[^"']*)["']''', '', 1, 1);
+            }
+            if (hlsUrl.isEmpty) {
+              
+              hlsUrl = regExp(kwikBody, r'''(https?://[^\s'"<>]+\.m3u8[^\s'"<>]*)''', '', 1, 1);
+            }
+            if (hlsUrl.isEmpty) {
+              
+              hlsUrl = regExp(kwikBody, r'''action\s*=\s*["']([^"']+\.m3u8[^"']*)["']''', '', 1, 1);
+            }
+            print('DEBUG getVideoList fallback hlsUrl: $hlsUrl');
+          }
+
+          if (hlsUrl.isNotEmpty) {
+            hlsUrl = hlsUrl
+                .replaceAll(RegExp(r'\\+$'), '')
+                .replaceAll('/stream/', '/hls/')
+                .replaceAll('uwu.m3u8', 'owo.m3u8');
+            String quality = '';
+            if ((server['resolution'] ?? '').isNotEmpty) quality += '${server['resolution']}p';
+            quality += (server['audio'] == 'eng' || server['audio'] == 'dub') ? ' Dub' : ' Sub';
+            final fansub = server['fansub'] ?? '';
+            if (fansub.isNotEmpty && fansub != 'RAW') quality += ' [$fansub]';
+            if (quality.isEmpty) quality = 'Server';
+            videos.add(MVideo(
+              hlsUrl, quality, hlsUrl,
+              headers: {'Referer': 'https://kwik.cx/', 'Origin': 'https://kwik.cx'},
+            ));
+            print('DEBUG getVideoList added video: $quality -> $hlsUrl');
+          } else {
+            print('DEBUG getVideoList no hlsUrl found for ${server['url']}');
           }
         } catch (e) {
           print('DEBUG getVideoList error for server ${server['url']}: $e');
