@@ -413,7 +413,6 @@ class AnimePaheSource extends MProvider {
               .replaceAll('/stream/', '/hls/')
               .replaceAll('uwu.m3u8', 'owo.m3u8');
 
-          // TEST 1: Origin OLMADAN (baseline)
           final videoHeaders = <String, String>{
             'Referer': 'https://kwik.cx/',
             'Accept': 'application/vnd.apple.mpegurl',
@@ -426,33 +425,30 @@ class AnimePaheSource extends MProvider {
             
             if (manifestRes.statusCode == 200 && manifest.contains('#EXTM3U')) {
               playable = true;
-              print('DEBUG [TEST1-noOrigin] manifest OK [${server['resolution']}p]');
+              print('DEBUG manifest OK [${server['resolution']}p]');
               
-              // Manifest içeriğini logla (ilk 500 karakter)
-              print('DEBUG manifest preview: ${manifest.substring(0, manifest.length > 500 ? 500 : manifest.length)}');
-              
-              // Alt URL'leri bul ve domain'lerini logla
-              final altUrls = RegExp(r'https?://[^\s]+\.m3u8').allMatches(manifest).map((m) => m.group(0)!).toList();
-              if (altUrls.isNotEmpty) {
-                print('DEBUG manifest has ${altUrls.length} alt playlists');
-                final firstAlt = Uri.parse(altUrls.first);
-                print('DEBUG first alt URL domain: ${firstAlt.host}');
+              // Segment URL'lerini bul (herhangi bir uzantı)
+              final segmentUrls = RegExp(r'https?://[^\s]+\.(jpg|ts|m4s|mp4)').allMatches(manifest).map((m) => m.group(0)!).toList();
+              if (segmentUrls.isNotEmpty) {
+                print('DEBUG manifest has ${segmentUrls.length} segments');
+                final firstSeg = Uri.parse(segmentUrls.first);
+                print('DEBUG first segment domain: ${firstSeg.host}, ext: ${firstSeg.path.split('.').last}');
                 
-                for (final altUrl in altUrls.take(3)) {
-                  try {
-                    final altRes = await client.get(Uri.parse(altUrl), headers: videoHeaders);
-                    if (altRes.statusCode != 200) {
-                      print('DEBUG alt URL BLOCKED: $altUrl status=${altRes.statusCode}');
-                    } else {
-                      print('DEBUG alt URL OK: $altUrl');
-                    }
-                  } catch (e) {
-                    print('DEBUG alt URL error: $e');
+                // İlk segmenti test et
+                try {
+                  final segRes = await client.get(Uri.parse(segmentUrls.first), headers: videoHeaders);
+                  print('DEBUG first segment status: ${segRes.statusCode}, content-type: ${segRes.headers['content-type']}');
+                  if (segRes.statusCode == 200) {
+                    print('DEBUG segment OK — mpv .jpg uzantısını reddediyor olabilir');
+                  } else {
+                    print('DEBUG segment BLOCKED — cookie sorunu');
                   }
+                } catch (e) {
+                  print('DEBUG segment error: $e');
                 }
               }
             } else {
-              print('DEBUG [TEST1-noOrigin] manifest FAIL status=${manifestRes.statusCode} [${server['resolution']}p]');
+              print('DEBUG manifest FAIL status=${manifestRes.statusCode} [${server['resolution']}p]');
             }
           } catch (e) {
             print('DEBUG manifest check error: $e');
