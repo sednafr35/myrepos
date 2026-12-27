@@ -217,7 +217,7 @@ class AnimePaheSource extends MProvider {
   }
 
   String _unpackAll(String code) {
-    final out = StringBuffer();
+    final parts = <String>[];
     int idx = 0;
     int blocks = 0;
     while (true) {
@@ -226,11 +226,12 @@ class AnimePaheSource extends MProvider {
       blocks++;
       final decoded = _decodeOne(code, s + 'eval(function(p,a,c,k,e,d)'.length);
       print('DEBUG _unpackAll block #$blocks decoded len: ${decoded.length}');
-      if (decoded.isNotEmpty) out.write(decoded);
+      if (decoded.isNotEmpty) parts.add(decoded);
       idx = s + 10;
     }
+    final out = parts.join();
     print('DEBUG _unpackAll total blocks: $blocks, decoded total: ${out.length}');
-    return out.toString();
+    return out;
   }
 
   @override
@@ -406,9 +407,7 @@ class AnimePaheSource extends MProvider {
 
           
           print('DEBUG kwik body len: ${kwikBody.length}');
-          print('DEBUG kwik body has .m3u8? ${kwikBody.contains(".m3u8")}');
-          print('DEBUG kwik body eval count: ${"eval(function(p,a,c,k,e,d)".allMatches(kwikBody).length}');
-          print('DEBUG kwik body has vault/uwucdn/owo? ${kwikBody.contains("vault") || kwikBody.contains("uwucdn") || kwikBody.contains("owo")}');
+          print('DEBUG kwik has eval block? ${kwikBody.contains("eval(function(p,a,c,k,e,d)")}');
 
           
           String search = unpackJsAndCombine(kwikBody);
@@ -417,6 +416,7 @@ class AnimePaheSource extends MProvider {
             search = _unpackAll(kwikBody);
           }
 
+          print('DEBUG search has .m3u8? ${search.contains(".m3u8")}');
           print('DEBUG search preview: ${search.substring(0, search.length > 400 ? 400 : search.length)}');
 
           
