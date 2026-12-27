@@ -12,7 +12,6 @@ class AnimePaheSource extends MProvider {
   static const String _nativeUA =
       'Mozilla/5.0 (iPhone; CPU iPhone OS 18_7 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Mobile/15E148';
 
-  // 🎯 MangaImageProxy sabit portu (JAR tarafında FIXED_PORT = 18765)
   static const int _proxyPort = 18765;
 
   final Map<String, String> _manifestCache = {};
@@ -115,28 +114,18 @@ class AnimePaheSource extends MProvider {
     return lastBody;
   }
 
-  // 🎯 Proxy ayakta mı? (10sn cache)
-    Future<bool> _isProxyAlive() async {
+  // ✅ DÜZELTİLDİ: BridgeDispatcher KALDIRILDI (D4rt'te yok). Sadece client.get ping.
+  Future<bool> _isProxyAlive() async {
     final now = DateTime.now().millisecondsSinceEpoch;
     if (_proxyAlive != null && (now - _proxyCheckTime) < 10000) {
       return _proxyAlive!;
     }
     try {
-      // 🆕 Ek güvence: getProxyPort RPC'si ile portu doğrula
-      final portResult = await BridgeDispatcher().invokeMethod('getProxyPort', {});
-      final port = int.tryParse(portResult?.toString() ?? '0') ?? 0;
-      if (port <= 0) {
-        _proxyAlive = false;
-        print('DEBUG proxy port=$port (dead)');
-        _proxyCheckTime = now;
-        return false;
-      }
-
       final ping = await client.get(
-        Uri.parse('http://127.0.0.1:$port/ping'),
-      ).timeout(const Duration(seconds: 2));
+        Uri.parse('http://127.0.0.1:$_proxyPort/ping'),
+      ).timeout(const Duration(seconds: 3));
       _proxyAlive = ping.statusCode == 200;
-      print('DEBUG proxy ping: ${ping.statusCode} alive=$_proxyAlive port=$port');
+      print('DEBUG proxy ping: ${ping.statusCode} body=${ping.body} alive=$_proxyAlive');
     } catch (e) {
       _proxyAlive = false;
       print('DEBUG proxy ping FAILED: $e');
@@ -428,7 +417,6 @@ class AnimePaheSource extends MProvider {
       final videos = <MVideo>[];
       int processed = 0;
 
-      // 🎯 Proxy durumunu bir kez kontrol et (10sn cache'li)
       final proxyAlive = await _isProxyAlive();
       print('DEBUG getVideoList proxyAlive=$proxyAlive');
 
@@ -485,7 +473,6 @@ class AnimePaheSource extends MProvider {
           if (fansub.isNotEmpty && fansub != 'RAW') quality += ' [$fansub]';
           if (quality.isEmpty) quality = 'Server';
 
-          // 🎯 Proxy ayakta ise URL'yi proxy'ye çevir, değilse direkt
           String playUrl = hlsUrl;
           if (proxyAlive) {
             playUrl = 'http://127.0.0.1:$_proxyPort/video?videoUrl=${Uri.encodeComponent(hlsUrl)}';
