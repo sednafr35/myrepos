@@ -15,7 +15,6 @@ class AnimePaheSource extends MProvider {
   static const int _proxyPort = 18765;
 
   final Map<String, String> _manifestCache = {};
-  // ✅ DÜZELTİLDİ: _proxyAlive başlangıçta true (proxy executeMethod'da başlatılıyor)
   bool _proxyAlive = true;
 
   @override
@@ -63,6 +62,7 @@ class AnimePaheSource extends MProvider {
     return body;
   }
 
+  // ✅ DÜZELTİLDİ: i.animepahe.ru korunuyor
   String _fixImageUrl(String? url) {
     if (url == null || url.isEmpty) return '';
     url = url
@@ -75,11 +75,12 @@ class AnimePaheSource extends MProvider {
     return url;
   }
 
+  // 🎯 Görseli /img proxy'sinden geçir (referer + UA otomatik eklenir)
   String _proxyImage(String? rawUrl) {
     final fixed = _fixImageUrl(rawUrl);
     if (fixed.isEmpty) return '';
-    // ✅ _proxyAlive kontrolü kaldırıldı (her zaman true)
-    return 'http://127.0.0.1:$_proxyPort/video?videoUrl=${Uri.encodeComponent(fixed)}'
+    if (!_proxyAlive) return fixed;
+    return 'http://127.0.0.1:$_proxyPort/img?url=${Uri.encodeComponent(fixed)}'
         '&referer=${Uri.encodeComponent('https://animepahe.pw/')}';
   }
 
@@ -120,6 +121,20 @@ class AnimePaheSource extends MProvider {
       }
     }
     return lastBody;
+  }
+
+  Future<bool> _isProxyAlive() async {
+    try {
+      final ping = await client.get(
+        Uri.parse('http://127.0.0.1:$_proxyPort/ping'),
+      ).timeout(const Duration(seconds: 3));
+      _proxyAlive = ping.statusCode == 200;
+      print('DEBUG proxy ping: ${ping.statusCode} alive=$_proxyAlive');
+    } catch (e) {
+      _proxyAlive = false;
+      print('DEBUG proxy ping FAILED: $e');
+    }
+    return _proxyAlive;
   }
 
   List<Map<String, String>> _extractKwikServers(String html) {
@@ -246,6 +261,7 @@ class AnimePaheSource extends MProvider {
   @override
   Future<MPages> getLatestUpdates(int page) async {
     try {
+      await _isProxyAlive();
       final url = 'https://animepahe.pw/api?m=airing&page=$page';
       final body = await _fetchWithBypass(url, expectJson: true);
       if (!_isJson(body)) return MPages([], false);
@@ -265,6 +281,7 @@ class AnimePaheSource extends MProvider {
       }
       return MPages(list, data['next_page_url'] != null);
     } catch (e) {
+      print('DEBUG getLatestUpdates error: $e');
       return MPages([], false);
     }
   }
@@ -272,6 +289,7 @@ class AnimePaheSource extends MProvider {
   @override
   Future<MPages> search(String query, int page, FilterList filterList) async {
     try {
+      await _isProxyAlive();
       final q = Uri.encodeQueryComponent(query);
       final url = 'https://animepahe.pw/api?m=search&q=$q&page=$page';
       final body = await _fetchWithBypass(url, expectJson: true);
@@ -294,6 +312,7 @@ class AnimePaheSource extends MProvider {
       }
       return MPages(list, false);
     } catch (e) {
+      print('DEBUG search error: $e');
       return MPages([], false);
     }
   }
@@ -301,6 +320,7 @@ class AnimePaheSource extends MProvider {
   @override
   Future<MManga> getDetail(String url) async {
     try {
+      await _isProxyAlive();
       final html = await _fetchWithBypass(url, expectJson: false);
       if (html == null || html.isEmpty) return MManga(name: 'Error', link: url);
       final doc = parseHtml(html);
@@ -347,7 +367,7 @@ class AnimePaheSource extends MProvider {
 
       if (animeSession.isNotEmpty) {
         int page = 1; int lastPage = 1; bool keepGoing = true;
-        while (keepGoing && page <= 100) { // ✅ 20 → 100 sayfa sınırı artırıldı
+        while (keepGoing && page <= 100) {
           final epUrl = 'https://animepahe.pw/api?m=release&id=$animeSession&sort=episode_asc&page=$page';
           final epBody = await _fetchWithBypass(epUrl, expectJson: true);
           if (!_isJson(epBody)) {
@@ -376,7 +396,7 @@ class AnimePaheSource extends MProvider {
             if (page > lastPage) keepGoing = false;
           }
         }
-        // ✅ DÜZELTİLDİ: 12.5 → 12.5 (float parsing), 125 → 125
+        // ✅ 12.5 → 12.5 doğru sıralama
         chapters.sort((a, b) {
           final na = double.tryParse((a.name ?? '').replaceAll(RegExp(r'[^0-9.]'), '')) ?? 0;
           final nb = double.tryParse((b.name ?? '').replaceAll(RegExp(r'[^0-9.]'), '')) ?? 0;
@@ -405,6 +425,9 @@ class AnimePaheSource extends MProvider {
 
       final videos = <MVideo>[];
       int processed = 0;
+
+      final proxyAlive = await _isProxyAlive();
+      print('DEBUG getVideoList proxyAlive=$proxyAlive');
 
       for (final server in servers) {
         try {
@@ -460,9 +483,12 @@ class AnimePaheSource extends MProvider {
           if (quality.isEmpty) quality = 'Server';
 
           String playUrl = hlsUrl;
-          // ✅ _proxyAlive kontrolü kaldırıldı (her zaman proxy)
-          playUrl = 'http://127.0.0.1:$_proxyPort/video?videoUrl=${Uri.encodeComponent(hlsUrl)}';
-          print('DEBUG added: $quality via PROXY');
+          if (proxyAlive) {
+            playUrl = 'http://127.0.0.1:$_proxyPort/video?videoUrl=${Uri.encodeComponent(hlsUrl)}';
+            print('DEBUG added: $quality via PROXY');
+          } else {
+            print('DEBUG added: $quality DIRECT (proxy dead)');
+          }
 
           videos.add(MVideo(playUrl, quality, hlsUrl, headers: videoHeaders));
         } catch (e) {
