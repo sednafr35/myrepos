@@ -142,11 +142,10 @@ class AnimePaheSource extends MProvider {
         }
       }
     }
-    print('DEBUG _extractKwikServers found: ${servers.length} servers');
     return servers;
   }
 
-
+  
   String _e(int n, int a) {
     if (n < a) {
       final r = n % a;
@@ -156,7 +155,6 @@ class AnimePaheSource extends MProvider {
     return _e(n ~/ a, a) + (r > 35 ? String.fromCharCode(r + 29) : r.toRadixString(36));
   }
 
-  
   (String, int)? _readString(String code, int i) {
     if (i >= code.length || code[i] != "'") return null;
     final sb = StringBuffer();
@@ -182,7 +180,6 @@ class AnimePaheSource extends MProvider {
   }
 
   String _decodeOne(String code, int start) {
-    
     int b = code.indexOf('{', start);
     if (b < 0) return '';
     int depth = 0;
@@ -209,7 +206,6 @@ class AnimePaheSource extends MProvider {
     final kr = _readString(code, k2); if (kr == null) return '';
     final k = kr.$1.split('|');
 
-    
     for (int i = c - 1; i >= 0; i--) {
       if (i >= k.length) continue;
       final val = k[i];
@@ -223,13 +219,17 @@ class AnimePaheSource extends MProvider {
   String _unpackAll(String code) {
     final out = StringBuffer();
     int idx = 0;
+    int blocks = 0;
     while (true) {
       final s = code.indexOf('eval(function(p,a,c,k,e,d)', idx);
       if (s < 0) break;
+      blocks++;
       final decoded = _decodeOne(code, s + 'eval(function(p,a,c,k,e,d)'.length);
+      print('DEBUG _unpackAll block #$blocks decoded len: ${decoded.length}');
       if (decoded.isNotEmpty) out.write(decoded);
       idx = s + 10;
     }
+    print('DEBUG _unpackAll total blocks: $blocks, decoded total: ${out.length}');
     return out.toString();
   }
 
@@ -405,17 +405,24 @@ class AnimePaheSource extends MProvider {
           final kwikBody = (kwikRes.body ?? '').toString();
 
           
+          print('DEBUG kwik body len: ${kwikBody.length}');
+          print('DEBUG kwik body has .m3u8? ${kwikBody.contains(".m3u8")}');
+          print('DEBUG kwik body eval count: ${"eval(function(p,a,c,k,e,d)".allMatches(kwikBody).length}');
+          print('DEBUG kwik body has vault/uwucdn/owo? ${kwikBody.contains("vault") || kwikBody.contains("uwucdn") || kwikBody.contains("owo")}');
+
+          
           String search = unpackJsAndCombine(kwikBody);
           
           if (!search.contains('.m3u8')) {
             search = _unpackAll(kwikBody);
           }
 
+          print('DEBUG search preview: ${search.substring(0, search.length > 400 ? 400 : search.length)}');
+
           
           final m = RegExp(r'''https?://[^\s'"<>]+\.m3u8[^\s'"<>]*''').firstMatch(search);
           String hlsUrl = m?.group(0) ?? '';
 
-          
           if (!hlsUrl.startsWith('http') || !hlsUrl.contains('.m3u8') || hlsUrl.length > 600) {
             print('DEBUG getVideoList invalid hlsUrl for ${server['url']} (len=${hlsUrl.length})');
             continue;
