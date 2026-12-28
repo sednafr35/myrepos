@@ -79,9 +79,7 @@ class AnimePaheSource extends MProvider {
     return u;
   }
 
-  // ✅ DÜZELTME: Posterler için proxy'yi devre dışı bırak.
-  // i.animepahe.ru Cloudflare koruması proxy'nin cookie'siz isteklerini 403 ile reddediyor.
-  // Flutter'ın kendi client'ı ile doğrudan çekmesini sağlayalım.
+ 
   String _proxyImage(String? rawUrl) {
     return _fixImageUrl(rawUrl);
   }
