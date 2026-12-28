@@ -79,9 +79,12 @@ class AnimePaheSource extends MProvider {
     return u;
   }
 
- 
+  // 🎯 DEBUG: Hangi URL döndürülüyor?
   String _proxyImage(String? rawUrl) {
-    return _fixImageUrl(rawUrl);
+    final fixed = _fixImageUrl(rawUrl);
+    print('DEBUG _proxyImage: raw=$rawUrl -> fixed=$fixed');
+    // Posterler için proxy'yi devre dışı bırak
+    return fixed;
   }
 
   String _safeText(dynamic element) {
